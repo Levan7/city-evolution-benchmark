@@ -179,18 +179,28 @@ struct SceneFactory{
   camera(*w,{42,20,-47},{0,5,0});return w;
  }
 };
+void set_camera_pose(World& w,V pos,V target){
+ // Set persistent position and rotation rather than the per-frame world-matrix override.
+ auto matrix=hg::Mat4LookAt(pos,target);V translation,rotation,scale;hg::Decompose(matrix,&translation,&rotation,&scale);
+ auto transform=w.camera.GetTransform();transform.SetPos(translation);transform.SetRot(rotation);
+}
 void animate(World& w,int stage,double t){
  const float a=float(t)*2*pi;
- if(stage==0){V p{29*std::cos(a*.63f),7.8f+2.8f*std::sin(a),-37.f+27.f*float(t)};w.camera.GetTransform().SetLocal(hg::Mat4LookAt(p,{0,3.1f,4}));}
- else {V p{47*std::cos(a),15+8*std::sin(a*.5f),47*std::sin(a)};w.camera.GetTransform().SetLocal(hg::Mat4LookAt(p,{0,4.5f,0}));}
+ if(stage==0){V p{29*std::cos(a*.63f),7.8f+2.8f*std::sin(a),-37.f+27.f*float(t)};set_camera_pose(w,p,{0,3.1f,4});}
+ else {V p{47*std::cos(a),15+8*std::sin(a*.5f),47*std::sin(a)};set_camera_pose(w,p,{0,4.5f,0});}
  for(size_t i=0;i<w.animated.size();i++){auto p=w.animation_origin[i];p.y+=.8f*std::sin(a*2+float(i));w.animated[i].GetTransform().SetPos(p);}
 }
 std::string adapter_label(){const auto* caps=bgfx::getCaps();std::ostringstream s;s<<"PCI vendor 0x"<<std::hex<<caps->vendorId<<" / device 0x"<<caps->deviceId;return s.str();}
 }
 int camera_regression(){
- World w;w.camera=hg::CreateCamera(w.scene,hg::Mat4LookAt({24,12,-32},{0,3,4}),.15f,220.f,hg::Deg(68.f));
+ std::cout<<"Camera regression: creating scene"<<std::endl;
+ auto owned=std::make_unique<World>();World& w=*owned;
+ std::cout<<"Camera regression: creating camera"<<std::endl;
+ w.camera=hg::CreateCamera(w.scene,hg::Mat4LookAt({24,12,-32},{0,3,4}),.15f,220.f,hg::Deg(68.f));
  w.scene.SetCurrentCamera(w.camera);
- for(int stage=0;stage<2;++stage){animate(w,stage,.12);w.scene.Update(hg::time_from_sec_d(.016));auto a=hg::GetT(w.camera.GetWorld());
+ std::cout<<"Camera regression: initial scene update"<<std::endl;
+ w.scene.Update(hg::time_from_sec_d(0.));
+ for(int stage=0;stage<2;++stage){std::cout<<"Camera regression stage "<<stage<<std::endl;animate(w,stage,.12);w.scene.Update(hg::time_from_sec_d(.016));auto a=hg::GetT(w.camera.GetWorld());
  animate(w,stage,.68);w.scene.Update(hg::time_from_sec_d(.016));auto b=hg::GetT(w.camera.GetWorld());
  double dist=std::hypot(std::hypot(a.x-b.x,a.y-b.y),a.z-b.z);if(!std::isfinite(dist)||dist<2.)return 1;}
  std::cout<<"PASS: both animated cameras move after scene update"<<std::endl;return 0;
@@ -227,12 +237,13 @@ void gpu_tests(const Options& opt,Result& result){
  for(int stage=0;stage<2;++stage){
   World& world=stage?*w1:*w0;SceneResult sr;sr.name=world.name;
   TelemetryMonitor monitor(caps->vendorId,caps->deviceId);double measure_at=-1;std::cout<<"Running "<<world.name<<std::endl;
-  auto start=Clock::now(),last=start;double elapsed=0,avg_ms=0,last_ms=0;std::vector<double> history;
+  auto start=Clock::now(),last=start;double elapsed=0,avg_ms=0,last_ms=0;std::vector<double> history;V first_camera;bool checked_camera=false,have_first_camera=false;
   while(elapsed<warmup+duration){
    if(!hg::IsWindowOpen(win)||hg::ReadKeyboard().key[hg::K_Escape])throw std::runtime_error("Benchmark cancelled");
    int aw,ah;if(!hg::GetWindowClientSize(win,aw,ah)||aw!=w||ah!=h)throw std::runtime_error("Window resized; run invalidated");
    const bool measure=elapsed>=warmup;if(measure&&measure_at<0)measure_at=monitor.time();double pct=measure?std::min(1.,(elapsed-warmup)/duration):0.;
    animate(world,stage,pct);world.scene.Update(hg::time_from_sec_d(std::min(.1,last_ms/1000.)));
+   if(measure){auto pos=hg::GetT(world.camera.GetWorld());if(!have_first_camera){first_camera=pos;have_first_camera=true;}else if(!checked_camera&&pct>.20){auto d=pos-first_camera;if(d.x*d.x+d.y*d.y+d.z*d.z<.25f)throw std::runtime_error("Camera did not move; benchmark invalidated");checked_camera=true;}}
    bgfx::ViewId view=0;hg::SceneForwardPipelinePassViewId views{};
    hg::SubmitSceneToPipeline(view,world.scene,hg::Rect<int>(0,0,w,h),true,pipeline,resources,views);
    bgfx::dbgTextClear();
@@ -249,7 +260,7 @@ void gpu_tests(const Options& opt,Result& result){
    if(measure){sr.frames.push_back(last_ms);const auto* s=bgfx::getStats();if(s){sr.draws=std::max(sr.draws,uint64_t(s->numDraw));if(s->gpuTimerFreq>0&&s->gpuTimeEnd>s->gpuTimeBegin){double gm=1000.0*(s->gpuTimeEnd-s->gpuTimeBegin)/s->gpuTimerFreq;if(std::isfinite(gm)&&gm>0)sr.gpu.push_back(gm);}}}
   }
   monitor.finish();sr.telemetry=monitor.since(measure_at);
-  if(sr.frames.empty())throw std::runtime_error("No measured frames");
+  if(sr.frames.empty())throw std::runtime_error("No measured frames");if(!checked_camera&&!opt.smoke)throw std::runtime_error("Camera movement could not be verified");
   auto ss=stats(sr.frames);std::cout<<sr.name<<": "<<ss.fps<<" FPS, 1% low "<<ss.low1<<" FPS\n";
   result.scenes.push_back(std::move(sr));
  }
