@@ -13,11 +13,23 @@ jobs:
       - uses: actions/checkout@v4
       - name: Reconstruct and verify exact benchmark asset
         run: python tools/unpack-models.py
+      - name: Restore compiled dependency cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/AppData/Local/vcpkg/archives
+          key: windows-2022-x64-vcpkg-${{ runner.os }}-${{ hashFiles('.github/workflows/benchmark.yml') }}
       - name: Install native graphics SDK dependencies
         shell: pwsh
         run: |
           & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install sdl2:x64-windows vulkan:x64-windows 'glslang[core,tools]:x64-windows'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Save compiled dependency cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/AppData/Local/vcpkg/archives
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Compile Windows x64 (all six native APIs)
         shell: pwsh
         run: |
