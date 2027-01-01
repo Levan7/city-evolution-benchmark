@@ -1,7 +1,7 @@
 name: HARFANG benchmark alpha — Windows
 on:
   push:
-    branches: [v0.2-harfang]
+    branches: [main, v0.2-harfang]
   workflow_dispatch:
 permissions:
   contents: read
@@ -59,7 +59,7 @@ jobs:
           ctest --test-dir next-build -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $apis = & next-build/Release/CEBenchmark.exe --list-apis
-          if ($LASTEXITCODE -ne 0 -or "$apis" -notmatch 'dx9 dx11 dx12 gl vulkan') { throw 'Renderer list incorrect' }
+          if ($LASTEXITCODE -ne 0 -or "$apis" -notmatch 'dx9 dx10 dx11 dx12 gl vulkan') { throw 'Renderer list incorrect' }
       - name: Reuse exact previously compiled core shader assets
         id: old_assets
         uses: actions/download-artifact@v4
@@ -80,7 +80,7 @@ jobs:
             $ok = $true
             foreach($api in @('dx11','dx12','gl','vulkan')) {
               $path = "deps/old-package/assets/$api/core/shader"
-              if (!(Test-Path "$path/pbr.hps") -or @(Get-ChildItem $path -File | Where-Object Name -Match 'pbr.*(bin|vs|fs)').Count -lt 2) { $ok = $false }
+              if (!(Test-Path "$path/default.hps") -or @(Get-ChildItem $path -File | Where-Object Name -Match 'default.*(bin|vs|fs)').Count -lt 2) { $ok = $false }
             }
             if ($ok) {
               New-Item -ItemType Directory -Force next-build/Release/assets | Out-Null
@@ -98,7 +98,7 @@ jobs:
           git -C deps/core-source sparse-checkout set resources/core
           git -C deps/core-source checkout d4b4e654d5bd0cf3650d4936dfb08967b846fac2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path deps/core-source/resources/core/shader/pbr.hps)) { throw 'Core PBR resources missing' }
+          if (!(Test-Path deps/core-source/resources/core/shader/default.hps)) { throw 'Core forward shader resources missing' }
       - name: Compile assets for every modern native renderer
         if: steps.extract_assets.outputs.reused != 'true'
         shell: pwsh
@@ -112,8 +112,8 @@ jobs:
             $out = Join-Path $dest $key
             & $env:HGC $src $out -api $targets[$key] -job 3
             if ($LASTEXITCODE -ne 0) { throw "Asset compilation failed: $key" }
-            if (!(Test-Path "$out/core/shader/pbr.hps")) { throw "Missing PBR pipeline: $key" }
-            $binaries = @(Get-ChildItem "$out/core/shader" -Recurse -File | Where-Object { $_.Name -match 'pbr.*(bin|vs|fs)' })
+            if (!(Test-Path "$out/core/shader/default.hps")) { throw "Missing textured forward pipeline: $key" }
+            $binaries = @(Get-ChildItem "$out/core/shader" -Recurse -File | Where-Object { $_.Name -match 'default.*(bin|vs|fs)' })
             if ($binaries.Count -lt 2) { throw "Missing compiled shader variants: $key" }
             Write-Host "$key compiled shader assets: $($binaries.Count)"
           }
@@ -123,7 +123,7 @@ jobs:
           Copy-Item assets/models.cebm next-build/Release/assets/
           New-Item -ItemType Directory -Force next-build/Release/diagnostics | Out-Null
           Push-Location next-build/Release
-          foreach($api in @('dx9','dx11','dx12','gl','vulkan')) {
+          foreach($api in @('dx9','dx10','dx11','dx12','gl','vulkan')) {
             $stdout = "diagnostics/$api.log"
             $stderr = "diagnostics/$api.err"
             try {
@@ -134,6 +134,7 @@ jobs:
             Get-Content $stdout,$stderr -Tail 20 -ErrorAction SilentlyContinue
           }
           Pop-Location
+          python tools/validate-screenshot.py next-build/Release/diagnostics
       - name: Package Windows prototype and attribution
         shell: pwsh
         run: |
@@ -155,12 +156,12 @@ jobs:
           HARFANG 3D 3.2.7: https://github.com/harfang3d/harfang3d/tree/v3.2.7
           Engine SDK: https://github.com/harfang3d/harfang3d/releases/tag/v3.2.7
           Engine core resources: https://github.com/harfang3d/tutorials-hg2/tree/d4b4e654d5bd0cf3650d4936dfb08967b846fac2/resources/core
-          Application corresponding source: https://github.com/Levan7/city-evolution-benchmark/tree/v0.2-harfang/next
+          Application corresponding source: https://github.com/Levan7/city-evolution-benchmark/tree/${{ github.sha }}/next
           '@ | Out-File -Encoding utf8 "$dir/licenses/SOURCE.txt"
-          Compress-Archive -Path "$dir/*" -DestinationPath CityEvolution-Benchmark-0.3-Harfang-Windows-x64.zip
+          Compress-Archive -Path "$dir/*" -DestinationPath CityEvolution-Benchmark-0.4-Harfang-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: CityEvolution-Benchmark-0.3-Harfang-Windows-x64
-          path: CityEvolution-Benchmark-0.3-Harfang-Windows-x64.zip
+          name: CityEvolution-Benchmark-0.4-Harfang-Windows-x64
+          path: CityEvolution-Benchmark-0.4-Harfang-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30

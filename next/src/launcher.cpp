@@ -7,11 +7,15 @@
 #include <string>
 #include <array>
 #include <cwchar>
+#include <fstream>
+#include <sstream>
+#include <iterator>
 namespace {
 HWND api,preset,res,test,display,label,vsync,start,report,logs,status;
 HFONT font=nullptr,big=nullptr;
 HANDLE process=nullptr;
-std::filesystem::path base,output,logpath;
+std::filesystem::path base,output,logpath,progresspath;
+std::filesystem::file_time_type progress_time{};ULONGLONG last_progress=0;std::wstring last_stage;bool timed_out=false,cancelled=false;
 HWND control(HWND parent,const wchar_t* cls,const wchar_t* text,DWORD style,int x,int y,int w,int h,int id=0,HFONT f=nullptr){
  auto hnd=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,x,y,w,h,parent,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
  SendMessageW(hnd,WM_SETFONT,reinterpret_cast<WPARAM>(f?f:font),TRUE);return hnd;
@@ -21,15 +25,25 @@ template<size_t N> void fill(HWND h,const std::array<const wchar_t*,N>& vals,int
 int sel(HWND h){return int(SendMessageW(h,CB_GETCURSEL,0,0));}
 std::wstring value(HWND h){int n=GetWindowTextLengthW(h);std::wstring s(size_t(n)+1,L'\0');GetWindowTextW(h,s.data(),n+1);s.resize(n);return s;}
 std::wstring quote(const std::wstring& s){std::wstring q=L"\"";unsigned slash=0;for(wchar_t c:s){if(c==L'\\'){++slash;continue;}if(c==L'"'){q.append(slash*2+1,L'\\');q+=c;}else{q.append(slash,L'\\');q+=c;}slash=0;}q.append(slash*2,L'\\');q+=L'"';return q;}
+std::wstring widen(const std::string& s){if(s.empty())return {};int n=MultiByteToWideChar(CP_UTF8,0,s.data(),int(s.size()),nullptr,0);if(!n)return L"";std::wstring t(size_t(n),0);MultiByteToWideChar(CP_UTF8,0,s.data(),int(s.size()),t.data(),n);return t;}
+std::wstring read_text(const std::filesystem::path& p){std::ifstream f(p,std::ios::binary);return widen(std::string(std::istreambuf_iterator<char>(f),{}));}
+void open_report(HWND w){auto p=output;p.replace_extension(L".html");if(std::filesystem::exists(p))ShellExecuteW(w,L"open",p.c_str(),nullptr,base.c_str(),SW_SHOWNORMAL);}
+void show_score(HWND w,DWORD code){
+ auto p=output;p.replace_extension(L".summary.txt");auto summary=read_text(p);if(summary.empty())summary=L"No completed samples were saved.\n";
+ if(timed_out)summary=L"Renderer stopped responding for 90 seconds.\nLast stage: "+last_stage+L"\n\n"+summary;
+ else if(cancelled)summary=L"Benchmark cancelled.\n\n"+summary;
+ else if(code!=0)summary=L"Benchmark did not finish (exit "+std::to_wstring(code)+L").\n\n"+summary;
+ MessageBoxW(w,summary.c_str(),code==0?L"City Evolution Benchmark | Results":L"City Evolution Benchmark | Partial results",MB_OK|(code==0?MB_ICONINFORMATION:MB_ICONWARNING)|MB_SETFOREGROUND);
+}
 void run(HWND wnd){
- if(process)return;
- const wchar_t* apis[]={L"dx9",L"dx11",L"dx12",L"gl",L"vulkan"};const wchar_t* ps[]={L"low",L"medium",L"high"};const wchar_t* sizes[]={L"1280x720",L"1920x1080",L"2560x1440",L"3840x2160",L"1024x768",L"1600x900"};const wchar_t* modes[]={L"all",L"gpu",L"cpu"};
+ if(process){cancelled=true;TerminateProcess(process,2);return;}
+ const wchar_t* apis[]={L"dx9",L"dx10",L"dx11",L"dx12",L"gl",L"vulkan"};const wchar_t* ps[]={L"low",L"medium",L"high"};const wchar_t* sizes[]={L"1280x720",L"1920x1080",L"2560x1440",L"3840x2160",L"1024x768",L"1600x900"};const wchar_t* modes[]={L"all",L"gpu",L"cpu"};
  int a=sel(api),p=sel(preset),r=sel(res),t=sel(test),d=sel(display);if(a<0||p<0||r<0||t<0||d<0)return;
  const auto exe=base/L"CEBenchmark.exe";if(!std::filesystem::is_regular_file(exe)){MessageBoxW(wnd,L"CEBenchmark.exe is missing.",L"Cannot launch",MB_ICONERROR);return;}
- if(t!=2&&!(a==0?std::filesystem::exists(base/L"assets"/L"models.cebm"):std::filesystem::exists(base/L"assets"/apis[a]/L"core/shader/pbr.hps"))){MessageBoxW(wnd,L"The selected renderer's compiled engine assets are missing.",L"Cannot launch",MB_ICONERROR);return;}
+ if(t!=2&&!(a<=1?std::filesystem::exists(base/L"assets"/L"models.cebm"):std::filesystem::exists(base/L"assets"/apis[a]/L"core/shader/default.hps"))){MessageBoxW(wnd,L"The selected renderer's compiled engine assets are missing.",L"Cannot launch",MB_ICONERROR);return;}
  std::error_code ec;std::filesystem::create_directories(base/L"results",ec);if(ec){MessageBoxW(wnd,L"Cannot create results directory. Extract to a writable folder.",L"Cannot launch",MB_ICONERROR);return;}
  SYSTEMTIME time;GetLocalTime(&time);wchar_t name[110];swprintf(name,110,L"run-%04u%02u%02u-%02u%02u%02u-%03u.json",time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond,time.wMilliseconds);
- output=base/L"results"/name;logpath=output;logpath.replace_extension(L".log");
+ output=base/L"results"/name;logpath=output;logpath.replace_extension(L".log");progresspath=output;progresspath.replace_extension(L".progress");last_progress=GetTickCount64();progress_time={};last_stage=L"Starting process";timed_out=false;cancelled=false;
  auto environment=value(label);if(environment.empty())environment=L"Unspecified";
  // Keep paths relative to the writable package directory; user label is carefully quoted.
  std::wstring cmd=quote(exe.wstring())+L" --api "+apis[a]+L" --preset "+ps[p]+L" --resolution "+sizes[r]+L" --test "+modes[t]+L" --label "+quote(environment)+L" --output "+quote((std::filesystem::path(L"results")/name).wstring());
@@ -44,7 +58,7 @@ void run(HWND wnd){
  if(!launched){
   MessageBoxW(wnd,L"Could not start the benchmark executable.",L"Cannot launch",MB_ICONERROR);return;
  }
- CloseHandle(pi.hThread);process=pi.hProcess;EnableWindow(start,FALSE);EnableWindow(report,FALSE);EnableWindow(logs,TRUE);set(status,L"Running benchmark... switch to the render window. Esc cancels.");SetTimer(wnd,1,350,nullptr);
+ CloseHandle(pi.hThread);process=pi.hProcess;set(start,L"Cancel run");EnableWindow(report,FALSE);EnableWindow(logs,TRUE);set(status,L"Running benchmark... switch to the render window. Esc cancels.");SetTimer(wnd,1,350,nullptr);
 }
 LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
  switch(m){
@@ -52,9 +66,9 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
   font=CreateFontW(-19,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
   big=CreateFontW(-32,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
   control(w,L"STATIC",L"City Evolution Benchmark",0,24,18,520,45,0,big);
-  control(w,L"STATIC",L"0.3 ALPHA  •  HARFANG / bgfx",0,26,65,520,30);
+  control(w,L"STATIC",L"0.4 ALPHA  •  HARFANG / bgfx",0,26,65,520,30);
   control(w,L"STATIC",L"Graphics API",0,28,115,220,27);
-  api=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,28,144,244,220,1);fill(api,std::array{L"DirectX 9 (legacy city)",L"DirectX 11",L"DirectX 12",L"OpenGL",L"Vulkan"},1);
+  api=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,28,144,244,220,1);fill(api,std::array{L"DirectX 9 (SM 3.0)",L"DirectX 10 (SM 4.0)",L"DirectX 11",L"DirectX 12",L"OpenGL",L"Vulkan"},2);
   control(w,L"STATIC",L"Quality preset",0,300,115,220,27);
   preset=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,300,144,244,140,2);fill(preset,std::array{L"Low",L"Medium",L"High"},1);
   control(w,L"STATIC",L"Resolution",0,28,197,220,27);
@@ -73,8 +87,19 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
  case WM_COMMAND:
   if(LOWORD(a)==10&&HIWORD(a)==BN_CLICKED){run(w);return 0;}
   if(LOWORD(a)==12&&HIWORD(a)==BN_CLICKED){if(std::filesystem::exists(logpath))ShellExecuteW(w,L"open",logpath.c_str(),nullptr,base.c_str(),SW_SHOWNORMAL);return 0;}
-  if(LOWORD(a)==11&&HIWORD(a)==BN_CLICKED){auto p=output;p.replace_extension(L".html");if(std::filesystem::exists(p))ShellExecuteW(w,L"open",p.c_str(),nullptr,base.c_str(),SW_SHOWNORMAL);return 0;}break;
- case WM_TIMER:if(process&&WaitForSingleObject(process,0)==WAIT_OBJECT_0){DWORD code=1;GetExitCodeProcess(process,&code);CloseHandle(process);process=nullptr;KillTimer(w,1);EnableWindow(start,TRUE);auto p=output;p.replace_extension(L".html");bool success=code==0&&std::filesystem::exists(p);EnableWindow(report,success);set(status,success?L"Complete. Open results for scores, hardware load and frame pacing.":L"Test failed or cancelled. Click Open log for renderer/error details.");}return 0;
+  if(LOWORD(a)==11&&HIWORD(a)==BN_CLICKED){open_report(w);return 0;}break;
+ case WM_TIMER:
+  if(process){
+   if(WaitForSingleObject(process,0)==WAIT_OBJECT_0){
+    DWORD code=1;GetExitCodeProcess(process,&code);CloseHandle(process);process=nullptr;KillTimer(w,1);
+    set(start,L"Run benchmark");auto p=output;p.replace_extension(L".html");bool exists=std::filesystem::exists(p);
+    EnableWindow(report,exists);set(status,code==0?L"Complete. Open results for scores, hardware load and frame pacing.":L"Run incomplete. Partial results and renderer log are available.");ShowWindow(w,SW_RESTORE);SetForegroundWindow(w);show_score(w,code);
+   }else{
+    std::error_code ec;auto stamp=std::filesystem::last_write_time(progresspath,ec);
+    if(!ec&&stamp!=progress_time){progress_time=stamp;last_progress=GetTickCount64();last_stage=read_text(progresspath);set(status,(L"Running: "+last_stage+L"Esc or Cancel run to stop.").c_str());}
+    if(GetTickCount64()-last_progress>90000&&!timed_out){timed_out=true;TerminateProcess(process,3);}
+   }
+  }return 0;
  case WM_CLOSE:if(process){MessageBoxW(w,L"Close the benchmark using Esc first.",L"Benchmark is running",MB_OK|MB_ICONINFORMATION);return 0;}DestroyWindow(w);return 0;
  case WM_DESTROY:if(process)CloseHandle(process);if(font)DeleteObject(font);if(big)DeleteObject(big);PostQuitMessage(0);return 0;
  }

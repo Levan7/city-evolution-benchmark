@@ -60,8 +60,90 @@ float4 PS(PixelIn i):PIX{
  float water=step(1.4,i.pigment.a);float wave=.65*sin(wp.x*6+wp.z*2.2+c[6].w*2)+.35*cos(wp.z*8+wp.x*3.1-c[6].w*1.7);
  col=lerp(col,col+float3(.028,.055,.07)*wave,water);float road=step(.21,i.pigment.a)*(1-step(.28,i.pigment.a));float snow=c[7].x*smoothstep(.18,.85,n.y)*(1-water)*(1-road*.82);col=lerp(col,float3(.80,.86,.91),snow*.88);
  float lit=(.38+.62*max(dot(n,c[4].xyz),0))*c[4].w;float amber=step(.50,i.pigment.a)*(1-step(.52,i.pigment.a))*c[7].y;
+#if defined(LEGACY) || defined(DX10_ADVANCED)
+ // Shader Model 3+ detail lighting: derivative-based bump normal, mineral/masonry
+ // detail, Fresnel water, anisotropic ripples and energy-rich window emission.
+ float3 eye=normalize(c[6].xyz-wp);
+ float3 light=normalize(c[4].xyz);
+ float3 absn=abs(n);
+ float wall=1-smoothstep(.30,.80,absn.y);
+ float2 uv=absn.x>absn.z?wp.zy:wp.xy;
+ float2 brick=float2(uv.x*4+floor(uv.y*7)*.5,uv.y*7);
+ float2 cell=frac(brick);
+ float seam=1-smoothstep(.025,.10,min(min(cell.x,1-cell.x),min(cell.y,1-cell.y)));
+ float textureWave=sin(wp.x*11+wp.z*13)*cos(wp.y*17-wp.z*6);
+ float height=(.018*textureWave+.045*wall*(1-seam))*(1-water);
+ float3 dx=ddx(wp),dy=ddy(wp);
+ float3 r1=cross(dy,n),r2=cross(n,dx);
+ float det=dot(dx,r1);
+ float3 grad=sign(det)*(ddx(height)*r1+ddy(height)*r2);
+ n=normalize(max(abs(det),.0001)*n-grad);
+ float3 waterN=normalize(float3(.13*cos(wp.x*6+wp.z*2.2+c[6].w*2),1,.10*sin(wp.z*8+wp.x*3.1-c[6].w*1.7)));
+ n=normalize(lerp(n,waterN,water));
+ col*=lerp(.78+.22*textureWave,1,water);
+ col*=1-.22*wall*seam;
+ float diffuse=saturate(dot(n,light));
+ float spec=pow(saturate(dot(n,normalize(light+eye))),lerp(12,56,water));
+ float fresnel=pow(1-saturate(dot(eye,n)),5);
+ float3 ambient=lerp(float3(.20,.25,.34),float3(.35,.39,.28),saturate(n.y));
+ float3 shade=col*(ambient+diffuse*c[4].w*float3(1.15,1.04,.86))+spec*c[4].w*lerp(.12,.85,water);
+ float3 sky=lerp(c[5].rgb,float3(.65,.78,.88),saturate(eye.y));
+ shade=lerp(shade,lerp(shade,sky,.26+.68*fresnel)+float3(1,.85,.63)*spec*1.4,water);
+ shade+=amber*float3(2.8,1.4,.32);
+ float fog=1-exp(-length(c[6].xyz-wp)*c[5].w*(1.0+.30*c[7].x));
+ shade=lerp(shade,c[5].rgb,saturate(fog));
+ #ifdef LEGACY
+ // SM3 forward tone mapping; no claim of an HDR render-target on DX9.
+ shade=shade/(1+.42*shade);
+ shade=pow(max(shade,0),.82);
+ #endif
+ return float4(max(shade,0),1);
+#else
  float3 shade=col*grain*lit+amber*float3(.62,.36,.11);
  shade+=water*pow(max(dot(reflect(-c[4].xyz,n),normalize(c[6].xyz-wp)),0),24)*c[4].w*.4;
  float fog=clamp(length(c[6].xyz-wp)*c[5].w,0,.85);return float4(lerp(shade,c[5].rgb,fog),1);
+#endif
 }
+#ifdef DX10_ADVANCED
+// Native SM4 geometry shader generates additional meadow detail from ground triangles.
+Varying GroundBlade(float3 p,float3 n,float3 col){
+ Varying o;float4 q=float4(p,1);
+ o.position=float4(dot(c[0],q),dot(c[1],q),dot(c[2],q),dot(c[3],q));
+ o.wp=p;o.wn=n;o.pigment=float4(col,.94);return o;
+}
+[maxvertexcount(6)]
+void GS(triangle Varying input[3],inout TriangleStream<Varying> stream){
+ stream.Append(input[0]);stream.Append(input[1]);stream.Append(input[2]);stream.RestartStrip();
+ float3 p=(input[0].wp+input[1].wp+input[2].wp)/3.0;
+ float3 n=normalize(input[0].wn+input[1].wn+input[2].wn);
+ float seed=frac(sin(dot(p.xz,float2(53.72,71.91)))*12345.67);
+ float coverage=.25+.30*c[7].z;
+ if(abs(input[0].pigment.a-.94)<.005&&n.y>.75&&seed<coverage){
+  float3 side=float3(.04*cos(seed*31.4),0,.04*sin(seed*31.4));
+  float3 tip=p+float3(.07*sin(p.x+c[6].w),.22+seed*.22,.05);
+  stream.Append(GroundBlade(p-side,n,float3(.12,.25,.06)));
+  stream.Append(GroundBlade(p+side,n,float3(.16,.29,.08)));
+  stream.Append(GroundBlade(tip,n,float3(.38,.48,.15)));
+  stream.RestartStrip();
+ }
+}
+Texture2D postInput:register(t0);SamplerState postSampler:register(s0);
+struct PostVarying{float4 position:SV_POSITION;float2 uv:TEXCOORD0;};
+PostVarying PostVS(uint vertex:SV_VertexID){
+ PostVarying o;o.uv=float2((vertex<<1)&2,vertex&2);o.position=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);return o;
+}
+float4 PostPS(PostVarying i):SV_TARGET{
+ uint w,h;postInput.GetDimensions(w,h);float2 pixel=1.0/float2(w,h);
+ float3 hdr=postInput.Sample(postSampler,i.uv).rgb;
+ float3 bloom=0;
+ [unroll] for(int j=-1;j<=1;++j){[unroll] for(int k=-1;k<=1;++k){
+  float3 bright=postInput.Sample(postSampler,i.uv+float2(j,k)*pixel*3.0).rgb;
+  bloom+=max(bright-1.0,0);
+ }}
+ hdr+=bloom*.075;
+ float3 mapped=hdr/(1+.45*hdr);
+ return float4(pow(saturate(mapped),.82),1);
+}
+float4 HudPS(PostVarying i):SV_TARGET{return postInput.Sample(postSampler,i.uv);}
+#endif
 )";

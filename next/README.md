@@ -1,35 +1,63 @@
-# City Evolution Benchmark 0.3 Alpha — HARFANG and native DX9
+# City Evolution Benchmark 0.4 Alpha — Windows
 
-This is a validation build, not a final Futuremark-class cinematic product. Modern rendering uses HARFANG 3.2.7/bgfx with independent native Direct3D 11, Direct3D 12, OpenGL and Vulkan backends. Direct3D 9 is restored using the existing native hardware HAL Shader Model 3 renderer and the original legacy city workload. No internal API translation, no automatic API fallback. DX10 remains omitted in this launcher.
+A native Windows graphics and CPU benchmark designed to compare the same API on Windows
+and Wine/Proton. This is a validation alpha, not yet a production-quality cinematic benchmark.
 
 ## Run
 
-Extract the entire package to a writable directory and run **CEBenchmark-Launcher.exe**. Select API, Low/Medium/High, resolution, CPU + GPU / GPU only / CPU only, and Windowed or Fullscreen. Fullscreen must match the selected drawable size; unsupported modes fail instead of silently changing resolution. ESC cancels. VSync is unchecked by default; forced driver/compositor VSync can still cap performance. VSync-enabled runs are diagnostic and unscored.
+Extract the entire Windows archive to a writable directory and open **CEBenchmark-Launcher.exe**.
+Choose graphics API, Low/Medium/High, resolution, Windowed/Fullscreen and CPU + GPU, GPU only or CPU only. VSync is off by default; VSync runs are diagnostic. Esc cancels; Cancel run in the launcher stops its own benchmark child process. A fullscreen mode must have the selected drawable size.
 
-0.3 fixes the camera transform update ordering (the old world-matrix override reset at every scene update), explicitly sets every material's emission to prevent previous draw values bleeding into later draws, lowers excessive lighting and adds original mipmapped procedural surface textures and environment detail. The scenes remain procedural, not photorealistic. The camera regression checks both paths actually move after the scene update. Actual rendering, including Vulkan startup and color output, must still be tested on physical GPUs.
+| API | Native renderer | Workload |
+|---|---|---|
+| D3D9 | D3D9 HAL / SM3 | Legacy city, per-pixel derivative bump normals, specular, Fresnel water, night emissions, forward tonemapping |
+| D3D10 | D3D10 hardware / SM4 | Legacy city plus a native geometry shader for additional meadow detail, FP16 HDR render target and bloom/tonemapping |
+| D3D11 | HARFANG / bgfx D3D11 | Pine Basin / Helios Array |
+| D3D12 | HARFANG / bgfx D3D12 | Pine Basin / Helios Array |
+| OpenGL | HARFANG / bgfx OpenGL | Pine Basin / Helios Array |
+| Vulkan | HARFANG / bgfx Vulkan | Pine Basin / Helios Array |
 
-## Monitoring and results
+No translation layer inside the Windows benchmark, no automatic backend fallback. Drivers must support the selected API. Wine can of course use its own implementation.
 
-Live overlay: actual API, test, progress, FPS, frame time, frame-pacing trace, system and benchmark CPU usage, GPU adapter load, RAM and VRAM usage. CPU-only tests run without starting a graphics device. Results include a separate synthetic single-thread and multithread CPU throughput test, per-scene average FPS, 1% lows, P50/P95/P99 host frame time, GPU timestamps where available, and separate CPU throughput and preliminary GPU score. Per-test and overall GPU-suite telemetry includes average, peak, and sample count. HTML, JSON, frame CSV and hardware telemetry CSV are saved in results/.
+## 0.4 fixes
 
-Windows telemetry uses GetSystemTimes, GetProcessTimes, GlobalMemoryStatusEx, GetProcessMemoryInfo, and WDDM PDH GPU Engine/Adapter Memory performance counters at approximately 500 ms intervals on a uniquely identified GPU (DXGI vendor/device -> adapter LUID). CPU load is system-wide and process load normalized across logical CPUs; RAM is system-used and process working set; GPU load is the busiest physical engine, aggregating process counters; VRAM is adapter-wide dedicated memory. When the counters are unavailable (e.g. some Wine configurations, or an ambiguous GPU identity), the affected values show N/A/null, never fake zeros. The time-based measurements are not independent display scanout. Use an external Linux monitor alongside Wine when Windows counters are unavailable.
+- Modern scene uses the engine's standard textured forward lighting rather than the PBR shader whose direct ambient term washed out unprobed scenes. Packed normalized normals match the engine's vertex shader; textured materials use explicit diffuse/specular/emission values.
+- Removes explicit flip/flush synchronization flags after engine initialization on all modern backends, runs a clear/present preflight and logs the first scene submission and frame return separately. This targets the reported NVIDIA Pascal Vulkan stall, but actual GTX 1050 Ti testing is needed.
+- Six native APIs in the configuration dropdown. The restored D3D10 path uses its own native renderer, not bgfx.
+- CPU/RAM telemetry remains system/process-wide. For one uniquely matched NVIDIA GPU, dynamically loads the driver-provided NVML library to record actual utilization and dedicated VRAM, with WDDM PDH fallback. Multiple ambiguous GPUs do not get guessed readings. OpenGL without PCI identity can use the sole detected adapter, explicitly labeled unverified; such a run remains diagnostic.
+- Current and running average CPU/GPU load in overlay. Detailed reports show average and peak CPU/GPU/RAM/VRAM and sample counts; N/A is unavailable, not zero.
+- Native result popup after all tests or a failure. Reports are checkpointed after completed tests. The launcher uses a 90-second progress watchdog and supports cancellation even when the renderer stops responding.
+- Smoke-mode modern renderer screenshot readback (when implemented by the driver), plus color-distribution inspection in CI. Real hardware is still necessary to validate color, motion and API performance.
+- Shader Model 3 and Shader Model 4 compilation test on the Windows runner.
 
-Click **Open log** in the launcher after a failure: it records the requested API, backend initialization, selected display mode, actual API, and error. Hosted CI may lack a physical GPU; diagnostics in the bundle are not a claim that all renderers actually work on your card.
+## Scores
 
-## API comparability
+CPU score = 10 × geometric mean of single-thread and multi-thread million particle updates/second.
+GPU score = 100 × geometric mean of measured scene-average FPS.
+Overall score = geometric mean of CPU and GPU scores for a complete, valid full run.
+CPU-only and GPU-only show the applicable component score, not an invented overall score.
+Incomplete GPU runs, software/ambiguous adapter, VSync and smoke runs have no GPU or overall score.
+CPU-only score is valid only after both deterministic checksum-matching CPU tests complete and never for smoke runs.
+The reports include frame time distributions and CSV graphs, not independent display scanout.
+Do not compare scores with 0.3, or compare DX9/DX10/modern absolute scores because these workloads differ.
 
-DX11, DX12, OpenGL, Vulkan use the same modern Pine Basin / Helios Array scenes with 5 seconds of warmup and 25 seconds measured per scene. DX9 uses three separate, native legacy city scenes, now with Low/Medium/High workload sizes and the same report/telemetry system. **Do not compare DX9's absolute score directly to the modern scenes**, since the renderer, scene content and workload are different. Compare DX9 Windows vs Wine using identical settings, and similarly each modern API. Use the same build, physical adapter, driver settings, resolution and preset, and record Wine/DXVK/VKD3D versions.
+## Hardware validation
 
-## Build
-
-GitHub Actions pins the official HARFANG SDK and shader asset compiler 3.2.7, with compiled core resources from the pinned tutorial commit; first reuses the exact prior build's assets when available, otherwise recompiles. SDL2 provides legacy native windowing only. Attribution for original city source/model data and dependencies is included. Native Linux packaging remains a future stage.
+Use the identical 0.4 executable and settings for Windows vs Wine. Start with Vulkan, Low,
+1280×720, Windowed, GPU only; then Fullscreen/High. If a run fails, attach the latest
+`results/*.log`, `*.progress`, `*.json` and `*.html`. Compare each API independently.
+Driver and Wine version should be recorded in the environment label. Raw telemetry/frames are
+saved as CSV. Linux-native packaging is a future milestone.
 
 Example:
 ```powershell
-.\CEBenchmark.exe --api dx11 --preset medium --resolution 1920x1080 --fullscreen --test all --label Windows --output results/windows.json
-```
-```sh
-wine CEBenchmark.exe --api dx11 --preset medium --resolution 1920x1080 --fullscreen --test all --label "Wine DXVK" --output results/wine.json
+.\CEBenchmark.exe --api vulkan --preset low --resolution 1280x720 --test gpu --output results/vulkan.json
+.\CEBenchmark.exe --api vulkan --preset low --resolution 640x360 --test gpu --smoke --output results/diagnostic.json
 ```
 
-This version has not been independently validated with a physical GPU; do not distribute as a stable benchmark until rendering and counter parity have been confirmed.
+## Build
+
+GitHub Actions pins HARFANG C++ SDK and asset compiler 3.2.7, official core resources at a pinned
+commit, and SDL2 for the native legacy windowing. The diagnostic archive contains the runner logs.
+GitHub-hosted Windows runners may have only software adapters, and are not verification on GTX 1050 Ti.
+Attribution and license/source references are included with the archive.

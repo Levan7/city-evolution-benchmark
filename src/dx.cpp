@@ -23,11 +23,11 @@ void hr(HRESULT h,const char* where){if(FAILED(h)){std::ostringstream s;s<<where
 #define HR(x) hr((x),#x)
 HWND hwnd(void* w){SDL_SysWMinfo i{};SDL_VERSION(&i.version);if(!SDL_GetWindowWMInfo(static_cast<SDL_Window*>(w),&i)||i.subsystem!=SDL_SYSWM_WINDOWS)throw std::runtime_error("Win32 window unavailable");return i.info.win.window;}
 std::string utf8(const wchar_t* s){int n=WideCharToMultiByte(CP_UTF8,0,s,-1,nullptr,0,nullptr,nullptr);if(n<=0)return "unknown";std::string a(size_t(n),0);WideCharToMultiByte(CP_UTF8,0,s,-1,a.data(),n,nullptr,nullptr);a.pop_back();return a;}
-ComPtr<ID3DBlob> compile(const char* entry,const char* target,bool legacy=false){ComPtr<ID3DBlob> shader,errors;D3D_SHADER_MACRO macros[]={{"LEGACY","1"},{nullptr,nullptr}};
- HRESULT r=D3DCompile(hlsl,std::strlen(hlsl),"city.hlsl",legacy?macros:nullptr,nullptr,entry,target,D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&shader,&errors);
+ComPtr<ID3DBlob> compile(const char* entry,const char* target,bool legacy=false,bool advanced10=false){ComPtr<ID3DBlob> shader,errors;D3D_SHADER_MACRO macros[]={{legacy?"LEGACY":"DX10_ADVANCED","1"},{nullptr,nullptr}};
+ HRESULT r=D3DCompile(hlsl,std::strlen(hlsl),"city.hlsl",(legacy||advanced10)?macros:nullptr,nullptr,entry,target,D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&shader,&errors);
  if(FAILED(r))throw std::runtime_error(std::string(target)+": "+(errors?static_cast<const char*>(errors->GetBufferPointer()):"shader compilation failed"));return shader;
 }
-template<class T> void adapter_info(T* device,DeviceInfo& info,const char* api){ComPtr<IDXGIDevice> dxgi;HR(device->QueryInterface(IID_PPV_ARGS(&dxgi)));ComPtr<IDXGIAdapter> adapter;HR(dxgi->GetAdapter(&adapter));DXGI_ADAPTER_DESC d{};HR(adapter->GetDesc(&d));info.adapter=utf8(d.Description);info.driver=api;
+template<class T> void adapter_info(T* device,DeviceInfo& info,const char* api){ComPtr<IDXGIDevice> dxgi;HR(device->QueryInterface(IID_PPV_ARGS(&dxgi)));ComPtr<IDXGIAdapter> adapter;HR(dxgi->GetAdapter(&adapter));DXGI_ADAPTER_DESC d{};HR(adapter->GetDesc(&d));info.adapter=utf8(d.Description);info.driver=api;info.vendor=d.VendorId;info.device=d.DeviceId;
  LARGE_INTEGER v{};if(SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice),&v))){info.driver+=" / "+std::to_string(HIWORD(v.HighPart))+"."+std::to_string(LOWORD(v.HighPart))+"."+std::to_string(HIWORD(v.LowPart))+"."+std::to_string(LOWORD(v.LowPart));}
 }
 DXGI_SWAP_CHAIN_DESC swap_desc(HWND w,const Options& o){DXGI_SWAP_CHAIN_DESC d{};d.BufferDesc.Width=o.width;d.BufferDesc.Height=o.height;d.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;d.SampleDesc.Count=1;d.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;d.BufferCount=2;d.OutputWindow=w;d.Windowed=TRUE;d.SwapEffect=DXGI_SWAP_EFFECT_DISCARD;return d;}
@@ -36,7 +36,7 @@ class DX9 final:public Renderer {
  ComPtr<IDirect3D9> api;ComPtr<IDirect3DDevice9> dev;ComPtr<IDirect3DVertexBuffer9> vb;ComPtr<IDirect3DIndexBuffer9> ib;ComPtr<IDirect3DVertexDeclaration9> decl;ComPtr<IDirect3DVertexShader9> vs;ComPtr<IDirect3DPixelShader9> ps;ComPtr<IDirect3DQuery9> query;
  std::vector<Range> draws;UINT vertex_count;
  ComPtr<IDirect3DTexture9> overlay_texture;ComPtr<IDirect3DStateBlock9> overlay_state;
- static constexpr unsigned ow=768,oh=96;bool overlay_ready=false;
+ static constexpr unsigned ow=768,oh=120;bool overlay_ready=false;
  std::string overlay_text;
  void draw_overlay(){
   if(!overlay_ready)return;
@@ -86,24 +86,71 @@ public:
 class DX10 final:public Renderer {
  ComPtr<ID3D10Device> dev;ComPtr<IDXGISwapChain> chain;ComPtr<ID3D10RenderTargetView> rtv;ComPtr<ID3D10DepthStencilView> dsv;
  ComPtr<ID3D10Buffer> vb,ib,cb;ComPtr<ID3D10VertexShader> vs;ComPtr<ID3D10PixelShader> ps;ComPtr<ID3D10InputLayout> layout;ComPtr<ID3D10RasterizerState> raster;ComPtr<ID3D10DepthStencilState> depth;ComPtr<ID3D10Query> query;std::vector<Range> draws;
+ ComPtr<ID3D10GeometryShader> gs;
+ ComPtr<ID3D10Texture2D> hdr,hud;
+ ComPtr<ID3D10RenderTargetView> hdr_rtv;
+ ComPtr<ID3D10ShaderResourceView> hdr_srv,hud_srv;
+ ComPtr<ID3D10VertexShader> post_vs;
+ ComPtr<ID3D10PixelShader> post_ps,hud_ps;
+ ComPtr<ID3D10SamplerState> sampler;
+ ComPtr<ID3D10DepthStencilState> depth_off;
+ bool vsync=false,hud_ready=false;
+ std::string overlay_text;static constexpr unsigned ow=768,oh=120;
+ void post(ID3D10ShaderResourceView* tex,ID3D10PixelShader* shader,D3D10_VIEWPORT viewport){
+  dev->RSSetViewports(1,&viewport);dev->IASetInputLayout(nullptr);dev->IASetPrimitiveTopology(D3D10_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  dev->VSSetShader(post_vs.Get());dev->GSSetShader(nullptr);dev->PSSetShader(shader);
+  ID3D10SamplerState* ss=sampler.Get();dev->PSSetSamplers(0,1,&ss);dev->PSSetShaderResources(0,1,&tex);
+  dev->Draw(3,0);ID3D10ShaderResourceView* none=nullptr;dev->PSSetShaderResources(0,1,&none);
+ }
 public:
- DX10(void* w,const Options& o,const World& world):draws(world.draws){
+ DX10(void* w,const Options& o,const World& world):draws(world.draws),vsync(o.vsync){
  auto d=swap_desc(hwnd(w),o);HR(D3D10CreateDeviceAndSwapChain(nullptr,D3D10_DRIVER_TYPE_HARDWARE,nullptr,0,D3D10_SDK_VERSION,&d,&chain,&dev));
- adapter_info(dev.Get(),info,"D3D10 hardware / SM 4.0");info.uncapped=true;info.width=o.width;info.height=o.height;
+ adapter_info(dev.Get(),info,"D3D10 hardware / SM 4.0");info.uncapped=!o.vsync;info.width=o.width;info.height=o.height;
  ComPtr<ID3D10Texture2D> back;HR(chain->GetBuffer(0,IID_PPV_ARGS(&back)));HR(dev->CreateRenderTargetView(back.Get(),nullptr,&rtv));
  D3D10_TEXTURE2D_DESC td{};td.Width=o.width;td.Height=o.height;td.MipLevels=1;td.ArraySize=1;td.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;td.SampleDesc.Count=1;td.Usage=D3D10_USAGE_DEFAULT;td.BindFlags=D3D10_BIND_DEPTH_STENCIL;ComPtr<ID3D10Texture2D> z;HR(dev->CreateTexture2D(&td,nullptr,&z));HR(dev->CreateDepthStencilView(z.Get(),nullptr,&dsv));
- auto v=compile("VS","vs_4_0"),p=compile("PS","ps_4_0");HR(dev->CreateVertexShader(v->GetBufferPointer(),v->GetBufferSize(),&vs));HR(dev->CreatePixelShader(p->GetBufferPointer(),p->GetBufferSize(),&ps));
+ auto v=compile("VS","vs_4_0",false,true),p=compile("PS","ps_4_0",false,true);HR(dev->CreateVertexShader(v->GetBufferPointer(),v->GetBufferSize(),&vs));HR(dev->CreatePixelShader(p->GetBufferPointer(),p->GetBufferSize(),&ps));
+ auto geometry=compile("GS","gs_4_0",false,true);HR(dev->CreateGeometryShader(geometry->GetBufferPointer(),geometry->GetBufferSize(),&gs));
+ auto pv=compile("PostVS","vs_4_0",false,true),pp=compile("PostPS","ps_4_0",false,true),hp=compile("HudPS","ps_4_0",false,true);
+ HR(dev->CreateVertexShader(pv->GetBufferPointer(),pv->GetBufferSize(),&post_vs));HR(dev->CreatePixelShader(pp->GetBufferPointer(),pp->GetBufferSize(),&post_ps));HR(dev->CreatePixelShader(hp->GetBufferPointer(),hp->GetBufferSize(),&hud_ps));
+ td.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;td.BindFlags=D3D10_BIND_RENDER_TARGET|D3D10_BIND_SHADER_RESOURCE;
+ HR(dev->CreateTexture2D(&td,nullptr,&hdr));HR(dev->CreateRenderTargetView(hdr.Get(),nullptr,&hdr_rtv));HR(dev->CreateShaderResourceView(hdr.Get(),nullptr,&hdr_srv));
+ td.Width=ow;td.Height=oh;td.Format=DXGI_FORMAT_R8G8B8A8_UNORM;td.BindFlags=D3D10_BIND_SHADER_RESOURCE;
+ HR(dev->CreateTexture2D(&td,nullptr,&hud));HR(dev->CreateShaderResourceView(hud.Get(),nullptr,&hud_srv));
+ D3D10_SAMPLER_DESC sd{};sd.Filter=D3D10_FILTER_MIN_MAG_MIP_LINEAR;sd.AddressU=sd.AddressV=sd.AddressW=D3D10_TEXTURE_ADDRESS_CLAMP;sd.ComparisonFunc=D3D10_COMPARISON_ALWAYS;sd.MaxAnisotropy=1;sd.MaxLOD=D3D10_FLOAT32_MAX;HR(dev->CreateSamplerState(&sd,&sampler));
  D3D10_INPUT_ELEMENT_DESC elements[]={{"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D10_INPUT_PER_VERTEX_DATA,0},{"NORMAL",0,DXGI_FORMAT_R32G32B32_FLOAT,0,12,D3D10_INPUT_PER_VERTEX_DATA,0},{"TEXCOORD",0,DXGI_FORMAT_R32G32B32A32_FLOAT,0,24,D3D10_INPUT_PER_VERTEX_DATA,0}};HR(dev->CreateInputLayout(elements,3,v->GetBufferPointer(),v->GetBufferSize(),&layout));
  auto buf=[&](UINT bytes,UINT bind,const void* data,ComPtr<ID3D10Buffer>& out){D3D10_BUFFER_DESC b{};b.ByteWidth=bytes;b.Usage=data?D3D10_USAGE_IMMUTABLE:D3D10_USAGE_DEFAULT;b.BindFlags=bind;D3D10_SUBRESOURCE_DATA s{};s.pSysMem=data;HR(dev->CreateBuffer(&b,data?&s:nullptr,&out));};
  buf(UINT(world.vertices.size()*sizeof(Vertex)),D3D10_BIND_VERTEX_BUFFER,world.vertices.data(),vb);buf(UINT(world.indices.size()*4),D3D10_BIND_INDEX_BUFFER,world.indices.data(),ib);buf(sizeof(Frame),D3D10_BIND_CONSTANT_BUFFER,nullptr,cb);
  D3D10_RASTERIZER_DESC rd{};rd.FillMode=D3D10_FILL_SOLID;rd.CullMode=D3D10_CULL_NONE;rd.DepthClipEnable=TRUE;HR(dev->CreateRasterizerState(&rd,&raster));
- D3D10_DEPTH_STENCIL_DESC dd{};dd.DepthEnable=TRUE;dd.DepthWriteMask=D3D10_DEPTH_WRITE_MASK_ALL;dd.DepthFunc=D3D10_COMPARISON_LESS;dd.FrontFace.StencilFunc=dd.BackFace.StencilFunc=D3D10_COMPARISON_ALWAYS;dd.FrontFace.StencilFailOp=dd.FrontFace.StencilDepthFailOp=dd.FrontFace.StencilPassOp=D3D10_STENCIL_OP_KEEP;dd.BackFace=dd.FrontFace;HR(dev->CreateDepthStencilState(&dd,&depth));
+ D3D10_DEPTH_STENCIL_DESC dd{};dd.DepthEnable=TRUE;dd.DepthWriteMask=D3D10_DEPTH_WRITE_MASK_ALL;dd.DepthFunc=D3D10_COMPARISON_LESS;dd.FrontFace.StencilFunc=dd.BackFace.StencilFunc=D3D10_COMPARISON_ALWAYS;dd.FrontFace.StencilFailOp=dd.FrontFace.StencilDepthFailOp=dd.FrontFace.StencilPassOp=D3D10_STENCIL_OP_KEEP;dd.BackFace=dd.FrontFace;HR(dev->CreateDepthStencilState(&dd,&depth));dd.DepthEnable=FALSE;dd.DepthWriteMask=D3D10_DEPTH_WRITE_MASK_ZERO;HR(dev->CreateDepthStencilState(&dd,&depth_off));
  ID3D10RenderTargetView* r=rtv.Get();dev->OMSetRenderTargets(1,&r,dsv.Get());dev->OMSetDepthStencilState(depth.Get(),0);dev->RSSetState(raster.Get());
  D3D10_VIEWPORT vp{0,0,UINT(o.width),UINT(o.height),0,1};dev->RSSetViewports(1,&vp);dev->IASetInputLayout(layout.Get());dev->IASetPrimitiveTopology(D3D10_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
  UINT stride=sizeof(Vertex),offset=0;ID3D10Buffer* b=vb.Get();dev->IASetVertexBuffers(0,1,&b,&stride,&offset);dev->IASetIndexBuffer(ib.Get(),DXGI_FORMAT_R32_UINT,0);
- dev->VSSetShader(vs.Get());dev->PSSetShader(ps.Get());b=cb.Get();dev->VSSetConstantBuffers(0,1,&b);dev->PSSetConstantBuffers(0,1,&b);D3D10_QUERY_DESC q{D3D10_QUERY_EVENT,0};HR(dev->CreateQuery(&q,&query));
+ dev->VSSetShader(vs.Get());dev->PSSetShader(ps.Get());b=cb.Get();dev->VSSetConstantBuffers(0,1,&b);dev->GSSetConstantBuffers(0,1,&b);dev->PSSetConstantBuffers(0,1,&b);D3D10_QUERY_DESC q{D3D10_QUERY_EVENT,0};HR(dev->CreateQuery(&q,&query));
  }
- void render(const Frame& f)override{float clear[]={f.data[20],f.data[21],f.data[22],1};dev->ClearRenderTargetView(rtv.Get(),clear);dev->ClearDepthStencilView(dsv.Get(),D3D10_CLEAR_DEPTH,1,0);dev->UpdateSubresource(cb.Get(),0,nullptr,f.data.data(),0,0);for(auto r:draws)dev->DrawIndexed(r.count,r.first,0);HR(chain->Present(0,0));}
+ void set_overlay(const std::string& text)override{
+  if(text==overlay_text)return;overlay_text=text;
+  HDC dc=CreateCompatibleDC(nullptr);if(!dc)return;
+  BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=ow;bi.bmiHeader.biHeight=-int(oh);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+  void* pixels=nullptr;HBITMAP bitmap=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,&pixels,nullptr,0);
+  if(!bitmap||!pixels){if(bitmap)DeleteObject(bitmap);DeleteDC(dc);return;}
+  auto prev=SelectObject(dc,bitmap);auto brush=CreateSolidBrush(RGB(15,25,35));RECT area{0,0,ow,oh};FillRect(dc,&area,brush);DeleteObject(brush);
+  auto font=CreateFontA(-18,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,FIXED_PITCH,"Consolas");auto oldfont=SelectObject(dc,font);SetTextColor(dc,RGB(220,240,250));SetBkMode(dc,TRANSPARENT);
+  RECT bounds{8,4,ow-8,oh-4};DrawTextA(dc,text.c_str(),int(text.size()),&bounds,DT_LEFT|DT_NOPREFIX|DT_NOCLIP);GdiFlush();
+  auto* rgba=static_cast<uint8_t*>(pixels);for(unsigned i=0;i<ow*oh;i++){std::swap(rgba[i*4],rgba[i*4+2]);rgba[i*4+3]=255;}
+  dev->UpdateSubresource(hud.Get(),0,nullptr,pixels,ow*4,0);hud_ready=true;
+  SelectObject(dc,oldfont);DeleteObject(font);SelectObject(dc,prev);DeleteObject(bitmap);DeleteDC(dc);
+ }
+ void render(const Frame& f)override{
+  float clear[]={f.data[20],f.data[21],f.data[22],1};ID3D10RenderTargetView* r=hdr_rtv.Get();
+  dev->OMSetRenderTargets(1,&r,dsv.Get());dev->OMSetDepthStencilState(depth.Get(),0);
+  D3D10_VIEWPORT vp{0,0,UINT(info.width),UINT(info.height),0,1};dev->RSSetViewports(1,&vp);dev->IASetInputLayout(layout.Get());
+  dev->VSSetShader(vs.Get());dev->GSSetShader(gs.Get());dev->PSSetShader(ps.Get());
+  dev->ClearRenderTargetView(hdr_rtv.Get(),clear);dev->ClearDepthStencilView(dsv.Get(),D3D10_CLEAR_DEPTH,1,0);
+  dev->UpdateSubresource(cb.Get(),0,nullptr,f.data.data(),0,0);for(auto range:draws)dev->DrawIndexed(range.count,range.first,0);
+  r=rtv.Get();dev->OMSetRenderTargets(1,&r,nullptr);dev->OMSetDepthStencilState(depth_off.Get(),0);post(hdr_srv.Get(),post_ps.Get(),vp);
+  if(hud_ready){auto width=std::min<unsigned>(ow,info.width-20);D3D10_VIEWPORT overlay{10,10,width,width*oh/ow,0,1};post(hud_srv.Get(),hud_ps.Get(),overlay);}
+  HR(chain->Present(vsync?1:0,0));
+ }
  void finish()override{query->End();auto start=std::chrono::steady_clock::now();BOOL done=FALSE;HRESULT r;while((r=query->GetData(&done,sizeof(done),0))==S_FALSE||(!done&&SUCCEEDED(r)))timeout(start);HR(r);}
 };
 class DX11 final:public Renderer{
@@ -183,7 +230,7 @@ public:
 }
 void validate_dx_shaders(){
  compile("VS","vs_3_0",true);compile("PS","ps_3_0",true);
- compile("VS","vs_4_0");compile("PS","ps_4_0");
+ compile("VS","vs_4_0",false,true);compile("PS","ps_4_0",false,true);compile("GS","gs_4_0",false,true);compile("PostVS","vs_4_0",false,true);compile("PostPS","ps_4_0",false,true);compile("HudPS","ps_4_0",false,true);
  compile("VS","vs_5_0");compile("PS","ps_5_0");
 }
 std::unique_ptr<Renderer> make_dx(void* w,const Options& o,const World& world){

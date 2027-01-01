@@ -1,3 +1,11 @@
+# City Evolution Benchmark — 0.4 Alpha
+
+**Current Windows source and build:** [0.4 documentation](next/README.md) · [Windows builds](https://github.com/Levan7/city-evolution-benchmark/actions/workflows/harfang-alpha.yml)
+
+The current implementation is in `next/`: native DX9, DX10, DX11, DX12, OpenGL and Vulkan with CPU testing, selectable quality/resolution/display, telemetry, score window and reports. The original native city engine in `src/` powers DX9/DX10. The sections below document the original 0.1 prototype for historical reference; use the current Windows workflow above.
+
+---
+
 # City Evolution Benchmark — 0.1.0 Alpha
 
 A separate, deterministic graphics benchmark derived from **City Evolution 3D Preview 41 / Alpha 11.1** (source commit b7f9808214317e43a28c8f7a3ad229b4f36ee595). It does not replace or modify the game or its saves.

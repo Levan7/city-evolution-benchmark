@@ -69,17 +69,17 @@ struct SceneFactory{
   return res.textures.Add(("surface-"+std::to_string(kind)).c_str(),hg::MakeTexture(h));
  }
  M material(float r,float g,float b,float rough,float metallic=0,float emission=0){
-  M m=hg::CreateMaterial(program,"uBaseOpacityColor",hg::Vec4(r,g,b,1),"uOcclusionRoughnessMetalnessColor",hg::Vec4(1,rough,metallic,1));
+  M m=hg::CreateMaterial(program,"uDiffuseColor",hg::Vec4(r,g,b,1),"uSpecularColor",hg::Vec4(.12f+metallic*.48f,.12f+metallic*.48f,.12f+metallic*.48f,1.f+rough*6.f));
   // Every material must set emission; the old build leaked emissive values between draws.
   hg::SetMaterialValue(m,"uSelfColor",hg::Vec4(r*emission,g*emission,b*emission,1));
-  unsigned kind=surface_id++;if(emission==0){hg::SetMaterialTexture(m,"uBaseOpacityMap",surface(r,g,b,kind),0);}
+  unsigned kind=surface_id++;if(emission==0){hg::SetMaterialTexture(m,"uDiffuseMap",surface(r,g,b,kind),0);}
   hg::UpdateMaterialPipelineProgramVariant(m,res);
   hg::SetMaterialFaceCulling(m,hg::FC_Disabled);return m;
  }
  SceneFactory(hg::PipelineResources& rr,Preset pp):res(rr),p(pp){
-  layout.begin().add(bgfx::Attrib::Position,3,bgfx::AttribType::Float).add(bgfx::Attrib::Normal,3,bgfx::AttribType::Float).add(bgfx::Attrib::TexCoord0,2,bgfx::AttribType::Float).end();
-  program=hg::LoadPipelineProgramRefFromAssets("core/shader/pbr.hps",res,hg::GetForwardPipelineInfo());
-  if(!res.programs.IsValidRef(program))throw std::runtime_error("PBR shader assets failed to load");
+  layout.begin().add(bgfx::Attrib::Position,3,bgfx::AttribType::Float).add(bgfx::Attrib::Normal,4,bgfx::AttribType::Uint8,true).add(bgfx::Attrib::TexCoord0,2,bgfx::AttribType::Float).end();
+  program=hg::LoadPipelineProgramRefFromAssets("core/shader/default.hps",res,hg::GetForwardPipelineInfo());
+  if(!res.programs.IsValidRef(program))throw std::runtime_error("Forward lighting shader assets failed to load");
   cube=res.models.Add("cube",hg::CreateCubeModel(layout,1,1,1));
   cylinder=res.models.Add("cylinder",hg::CreateCylinderModel(layout,.5f,1,p.detail*2));
   sphere=res.models.Add("sphere",hg::CreateSphereModel(layout,.5f,p.detail,p.detail*2));
@@ -94,8 +94,8 @@ struct SceneFactory{
   w.camera=hg::CreateCamera(w.scene,hg::Mat4LookAt(pos,target),.15f,220.f,hg::Deg(68.f));w.scene.SetCurrentCamera(w.camera);
  }
  void environment(World& w,hg::Color clear,hg::Color ambient,hg::Color sun,V angles){
-  w.scene.canvas.color=clear;w.scene.environment.ambient=ambient;w.scene.environment.fog_color=clear;w.scene.environment.fog_near=42;w.scene.environment.fog_far=143;
-  hg::CreateLinearLight(w.scene,hg::TransformationMat4(V{0,30,0},angles),sun,.74f,sun,.20f,0,hg::LST_Map,.0007f);
+  w.scene.canvas.color=clear;w.scene.environment.ambient=ambient;w.scene.environment.fog_color=clear;w.scene.environment.fog_near=65;w.scene.environment.fog_far=180;
+  hg::CreateLinearLight(w.scene,hg::TransformationMat4(V{0,30,0},angles),sun,1.2f,sun,.40f,0,hg::LST_Map,.0007f);
  }
  R terrain_mesh(){
   hg::ModelBuilder b;int n=p.terrain;float step=132.f/float(n);
@@ -210,20 +210,25 @@ void gpu_tests(const Options& opt,Result& result){
  bgfx::RendererType::Enum available[bgfx::RendererType::Count];uint8_t n=bgfx::getSupportedRenderers(uint8_t(bgfx::RendererType::Count),available);
  std::cout<<"Requested backend: "<<opt.api<<" | compiled backends:";bool supported=false;for(unsigned i=0;i<n;i++){std::cout<<" "<<bgfx::getRendererName(available[i]);if(available[i]==type)supported=true;}std::cout<<std::endl;
  if(!supported)throw std::runtime_error("The SDK does not advertise this native renderer: "+opt.api);
- if(!std::filesystem::exists(ap/"core/shader/pbr.hps"))throw std::runtime_error("Missing compiled engine assets for "+opt.api);
+ if(!std::filesystem::exists(ap/"core/shader/default.hps"))throw std::runtime_error("Missing compiled engine assets for "+opt.api);
  hg::InputInit();hg::WindowSystemInit();
  std::cout<<"Creating "<<(opt.fullscreen?"fullscreen":"windowed")<<" surface "<<opt.width<<"x"<<opt.height<<std::endl;
- auto *win=hg::NewWindow("City Evolution Benchmark 0.3",opt.width,opt.height,32,opt.fullscreen?hg::WV_Fullscreen:hg::WV_Windowed);
+ auto *win=hg::NewWindow("City Evolution Benchmark 0.4",opt.width,opt.height,32,opt.fullscreen?hg::WV_Fullscreen:hg::WV_Windowed);
  if(!win){hg::WindowSystemShutdown();throw std::runtime_error("Window creation failed");}
  int initial_w=0,initial_h=0;if(!hg::GetWindowClientSize(win,initial_w,initial_h)||initial_w!=opt.width||initial_h!=opt.height){hg::DestroyWindow(win);hg::WindowSystemShutdown();throw std::runtime_error("Selected display mode is not supported at the exact resolution");}
  std::cout<<"Initializing "<<opt.api<<" native renderer..."<<std::endl;
  if(!hg::RenderInit(win,type)){hg::DestroyWindow(win);hg::WindowSystemShutdown();throw std::runtime_error("Native renderer initialization failed: "+opt.api);}
- bgfx::reset(opt.width,opt.height,(opt.vsync?BGFX_RESET_VSYNC:BGFX_RESET_NONE)|BGFX_RESET_FLIP_AFTER_RENDER|BGFX_RESET_FLUSH_AFTER_RENDER|BGFX_RESET_MAXANISOTROPY);bgfx::setDebug(BGFX_DEBUG_TEXT);
+ bgfx::reset(opt.width,opt.height,(opt.vsync?BGFX_RESET_VSYNC:BGFX_RESET_NONE)|BGFX_RESET_MAXANISOTROPY);bgfx::setDebug(BGFX_DEBUG_TEXT);
  struct Shutdown{hg::Window* win;~Shutdown(){hg::RenderShutdown();hg::DestroyWindow(win);hg::WindowSystemShutdown();}} cleanup{win};
  if(bgfx::getRendererType()!=type)throw std::runtime_error(std::string("Renderer fallback refused: actual ")+bgfx::getRendererName(bgfx::getRendererType()));
  result.actual_api=bgfx::getRendererName(bgfx::getRendererType());result.adapter=adapter_label();
  const auto* caps=bgfx::getCaps();if(caps->vendorId==0x1414||caps->vendorId==0x10005||caps->vendorId==0||caps->deviceId==0)result.diagnostic=true;
  std::cout<<"Actual API: "<<result.actual_api<<" | "<<result.adapter<<std::endl;
+ write_results(opt,result);heartbeat(opt,"Native clear / presentation preflight");
+ std::cout<<"Preflight: submitting clear-only frames before scene/shader setup"<<std::endl;
+ for(int i=0;i<4;++i){bgfx::setViewRect(0,0,0,uint16_t(opt.width),uint16_t(opt.height));bgfx::setViewClear(0,BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH,0x243648ff,1.f,0);bgfx::touch(0);bgfx::frame();hg::UpdateWindow(win);}
+ std::cout<<"Preflight: clear-only frames returned"<<std::endl;
+ heartbeat(opt,"Loading scene and materials");
  if(!hg::AddAssetsFolder(ap.string().c_str()))throw std::runtime_error("Could not mount shader assets");
  const auto preset=get_preset(opt.preset);
  std::cout<<"Loading scene and initializing materials..."<<std::endl;
@@ -233,36 +238,46 @@ void gpu_tests(const Options& opt,Result& result){
  SceneFactory factory(resources,preset);
  auto w0=factory.alpine(),w1=factory.orbital();
  int w,h;if(!hg::GetWindowClientSize(win,w,h)||w!=opt.width||h!=opt.height)throw std::runtime_error("Incorrect drawable size");
- const double warmup=opt.smoke?0.15:5.,duration=opt.smoke?.7:25.;
+ const double warmup=opt.smoke?0.6:5.,duration=opt.smoke?.7:25.;
  for(int stage=0;stage<2;++stage){
   World& world=stage?*w1:*w0;SceneResult sr;sr.name=world.name;
-  TelemetryMonitor monitor(caps->vendorId,caps->deviceId);double measure_at=-1;std::cout<<"Running "<<world.name<<std::endl;
-  auto start=Clock::now(),last=start;double elapsed=0,avg_ms=0,last_ms=0;std::vector<double> history;V first_camera;bool checked_camera=false,have_first_camera=false;
+  TelemetryMonitor monitor(caps->vendorId,caps->deviceId,true);double measure_at=-1;std::cout<<"Running "<<world.name<<std::endl;
+  auto start=Clock::now(),last=start;double elapsed=0,avg_ms=0,last_ms=0;std::vector<double> history;V first_camera;bool checked_camera=false,have_first_camera=false;double heartbeat_at=-2;unsigned frame_index=0;
   while(elapsed<warmup+duration){
    if(!hg::IsWindowOpen(win)||hg::ReadKeyboard().key[hg::K_Escape])throw std::runtime_error("Benchmark cancelled");
    int aw,ah;if(!hg::GetWindowClientSize(win,aw,ah)||aw!=w||ah!=h)throw std::runtime_error("Window resized; run invalidated");
    const bool measure=elapsed>=warmup;if(measure&&measure_at<0)measure_at=monitor.time();double pct=measure?std::min(1.,(elapsed-warmup)/duration):0.;
    animate(world,stage,pct);world.scene.Update(hg::time_from_sec_d(std::min(.1,last_ms/1000.)));
    if(measure){auto pos=hg::GetT(world.camera.GetWorld());if(!have_first_camera){first_camera=pos;have_first_camera=true;}else if(!checked_camera&&pct>.20){auto d=pos-first_camera;if(d.x*d.x+d.y*d.y+d.z*d.z<.25f)throw std::runtime_error("Camera did not move; benchmark invalidated");checked_camera=true;}}
+   if(elapsed-heartbeat_at>=1.){heartbeat(opt,world.name+(measure?" / measuring":" / warming up"));heartbeat_at=elapsed;}
+   if(frame_index==0)std::cout<<"First scene frame: entering SubmitSceneToPipeline"<<std::endl;
    bgfx::ViewId view=0;hg::SceneForwardPipelinePassViewId views{};
    hg::SubmitSceneToPipeline(view,world.scene,hg::Rect<int>(0,0,w,h),true,pipeline,resources,views);
+   if(frame_index==0)std::cout<<"First scene frame: submission returned"<<std::endl;
    bgfx::dbgTextClear();
-   bgfx::dbgTextPrintf(2,1,0x0f,"CE BENCHMARK 0.3 | %s | %s | %s",result.actual_api.c_str(),world.name.c_str(),opt.preset.c_str());
+   bgfx::dbgTextPrintf(2,1,0x0f,"CE BENCHMARK 0.4 | %s | %s | %s",result.actual_api.c_str(),world.name.c_str(),opt.preset.c_str());
    bgfx::dbgTextPrintf(2,2,0x0b,"FPS %.1f  FRAME %.2f ms  %s %3.0f%%",avg_ms>0?1000/avg_ms:0,last_ms,measure?"TEST":"WARMUP",pct*100);
    std::string bars;for(double x:history)bars+=x>33.33?'#':x>16.67?'o':x>8.33?'+':'.';
    bgfx::dbgTextPrintf(2,3,0x0e,"FRAME PACING %s",bars.c_str());
    auto tele=monitor.current();
    bgfx::dbgTextPrintf(2,4,0x0f,"CPU %s%%   GPU %s%%   PROCESS CPU %s%%",metric(tele.cpu).c_str(),metric(tele.gpu).c_str(),metric(tele.process_cpu).c_str());
+   auto av=monitor.averages(measure_at);
+   bgfx::dbgTextPrintf(2,6,0x0f,"AVG CPU %s%%  GPU %s%%  (%s)",metric(av.cpu).c_str(),metric(av.gpu).c_str(),monitor.source().c_str());
    bgfx::dbgTextPrintf(2,5,0x0f,"RAM %s / %s MiB   VRAM %s / %s MiB",metric(tele.ram,0).c_str(),metric(tele.ram_total,0).c_str(),metric(tele.vram,0).c_str(),metric(tele.vram_total,0).c_str());
+   // Only diagnostic runs request a readback; scored runs never capture screenshots.
+   if(opt.smoke&&frame_index==2){auto snap=opt.output;snap.replace_extension();auto name=snap.string()+"-scene"+std::to_string(stage+1);bgfx::requestScreenShot(BGFX_INVALID_HANDLE,name.c_str());}
+   if(frame_index==0)std::cout<<"First scene frame: entering bgfx::frame"<<std::endl;
    bgfx::frame();hg::UpdateWindow(win);
+   if(frame_index==0)std::cout<<"First scene frame: bgfx::frame returned"<<std::endl;
+   ++frame_index;
    auto now=Clock::now();last_ms=std::chrono::duration<double,std::milli>(now-last).count();last=now;elapsed=std::chrono::duration<double>(now-start).count();avg_ms=avg_ms?avg_ms*.9+last_ms*.1:last_ms;
    if(history.size()==48)history.erase(history.begin());history.push_back(last_ms);
    if(measure){sr.frames.push_back(last_ms);const auto* s=bgfx::getStats();if(s){sr.draws=std::max(sr.draws,uint64_t(s->numDraw));if(s->gpuTimerFreq>0&&s->gpuTimeEnd>s->gpuTimeBegin){double gm=1000.0*(s->gpuTimeEnd-s->gpuTimeBegin)/s->gpuTimerFreq;if(std::isfinite(gm)&&gm>0)sr.gpu.push_back(gm);}}}
   }
-  monitor.finish();sr.telemetry=monitor.since(measure_at);
+  monitor.finish();sr.telemetry_source=monitor.source();sr.telemetry=monitor.since(measure_at);
   if(sr.frames.empty())throw std::runtime_error("No measured frames");if(!checked_camera&&!opt.smoke)throw std::runtime_error("Camera movement could not be verified");
   auto ss=stats(sr.frames);std::cout<<sr.name<<": "<<ss.fps<<" FPS, 1% low "<<ss.low1<<" FPS\n";
-  result.scenes.push_back(std::move(sr));
+  result.scenes.push_back(std::move(sr));write_results(opt,result);
  }
 }
 }
