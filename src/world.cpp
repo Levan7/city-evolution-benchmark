@@ -58,8 +58,8 @@ void ground(World& w,int half){
  draw(w,start);
 }
 }
-World make_world(const std::filesystem::path& path,bool low){
- Models models=load(path);World w;int half=low?16:24;
+World make_world(const std::filesystem::path& path,bool low,bool high){
+ Models models=load(path);World w;int half=low?16:high?30:24;
  // Reserve a generous capacity once; repeated exact reallocation would dominate loading.
  w.vertices.reserve(low?1000000:2500000);w.indices.reserve(low?1500000:4500000);
  ground(w,half);

@@ -1,30 +1,35 @@
-# City Evolution Benchmark 0.2 Alpha — HARFANG edition
+# City Evolution Benchmark 0.3 Alpha — HARFANG and native DX9
 
-Experimental replacement of the v0.1 renderer. Uses the actual HARFANG 3D C++ scene, material, shadow and rendering pipeline (3.2.7 SDK / bgfx), not Direct3D/Vulkan command implementations from v0.1. New synthetic original scenes: Pine Basin and Helios Array. No 3DMark assets or copied interface. This is a validation alpha, not a finalized cinematic benchmark.
+This is a validation build, not a final Futuremark-class cinematic product. Modern rendering uses HARFANG 3.2.7/bgfx with independent native Direct3D 11, Direct3D 12, OpenGL and Vulkan backends. Direct3D 9 is restored using the existing native hardware HAL Shader Model 3 renderer and the original legacy city workload. No internal API translation, no automatic API fallback. DX10 remains omitted in this launcher.
 
-## Test
+## Run
 
-Extract into a writable directory, run **CEBenchmark-Launcher.exe**. Choose D3D11, D3D12, OpenGL or Vulkan, Low/Medium/High, resolution, CPU/GPU/full suite and environment label. VSync is off by request by default; compositor/driver overrides may still cap FPS. Enabling VSync disables GPU scoring. The renderer is checked against bgfx's active renderer; a fallback or window resize terminates the run instead of silently changing the workload. ESC cancels. The live text overlay reports FPS, frame milliseconds, API, progress and a recent frame-pacing trace. The HTML report includes the graph, actual renderer, PCI device/vendor IDs, average FPS, 1% lows, P50/P95/P99 host frame time, and bgfx GPU timestamp median where exposed. JSON and CSV retain raw samples. GPU scores are preliminary and not valid across versions or workloads.
+Extract the entire package to a writable directory and run **CEBenchmark-Launcher.exe**. Select API, Low/Medium/High, resolution, CPU + GPU / GPU only / CPU only, and Windowed or Fullscreen. Fullscreen must match the selected drawable size; unsupported modes fail instead of silently changing resolution. ESC cancels. VSync is unchecked by default; forced driver/compositor VSync can still cap performance. VSync-enabled runs are diagnostic and unscored.
 
-CPU test is a deterministic native fixed-point particle integration workload measuring both single and multi-thread throughput. Checksums must agree. It does not require a graphics device. The full suite executes CPU tests before the GPU tests. GPU test runs two scenes, each 5 seconds warm-up + 25 seconds measured. GPU and CPU numbers are separately reported; CPU-only runs have no GPU score.
+0.3 fixes the camera transform update ordering (the old world-matrix override reset at every scene update), explicitly sets every material's emission to prevent previous draw values bleeding into later draws, lowers excessive lighting and adds original mipmapped procedural surface textures and environment detail. The scenes remain procedural, not photorealistic. The camera regression checks both paths actually move after the scene update. Actual rendering, including Vulkan startup and color output, must still be tested on physical GPUs.
 
-## API coverage
+## Monitoring and results
 
-Modern edition: Direct3D 11, Direct3D 12, OpenGL and Vulkan, through Harfang's independent bgfx native backends. No DX10. DX9 is **not yet implemented in the new engine edition**: while some old bgfx releases support it, Harfang 3.2.7's asset compiler has no D3D9 shader target. The prior v0.1 build remains available as a separate experimental DX9 workload. Do not compare its scores with v0.2.
+Live overlay: actual API, test, progress, FPS, frame time, frame-pacing trace, system and benchmark CPU usage, GPU adapter load, RAM and VRAM usage. CPU-only tests run without starting a graphics device. Results include a separate synthetic single-thread and multithread CPU throughput test, per-scene average FPS, 1% lows, P50/P95/P99 host frame time, GPU timestamps where available, and separate CPU/GPU scores. Per-test and overall GPU-suite telemetry includes average, peak, and sample count. HTML, JSON, frame CSV and hardware telemetry CSV are saved in results/.
+
+Windows telemetry uses GetSystemTimes, GetProcessTimes, GlobalMemoryStatusEx, GetProcessMemoryInfo, and WDDM PDH GPU Engine/Adapter Memory performance counters at approximately 500 ms intervals on a uniquely identified GPU (DXGI vendor/device -> adapter LUID). CPU load is system-wide and process load normalized across logical CPUs; RAM is system-used and process working set; GPU load is the busiest physical engine, aggregating process counters; VRAM is adapter-wide dedicated memory. When the counters are unavailable (e.g. some Wine configurations, or an ambiguous GPU identity), the affected values show N/A/null, never fake zeros. The time-based measurements are not independent display scanout. Use an external Linux monitor alongside Wine when Windows counters are unavailable.
+
+Click **Open log** in the launcher after a failure: it records the requested API, backend initialization, selected display mode, actual API, and error. Hosted CI may lack a physical GPU; diagnostics in the bundle are not a claim that all renderers actually work on your card.
+
+## API comparability
+
+DX11, DX12, OpenGL, Vulkan use the same modern Pine Basin / Helios Array scenes with 5 seconds of warmup and 25 seconds measured per scene. DX9 uses three separate, native legacy city scenes, now with Low/Medium/High workload sizes and the same report/telemetry system. **Do not compare DX9's absolute score directly to the modern scenes**, since the renderer, scene content and workload are different. Compare DX9 Windows vs Wine using identical settings, and similarly each modern API. Use the same build, physical adapter, driver settings, resolution and preset, and record Wine/DXVK/VKD3D versions.
 
 ## Build
 
-GitHub Actions uses upstream pinned Harfang C++ SDK and asset compiler 3.2.7 and the core shader resources from the matching tutorial repository. It compiles platform/API-specific assets separately. See the workflow for exact URLs and the pinned core resource commit. The only proprietary components are system graphics drivers/SDKs; no third-party game assets are used. New source is GPL-3.0-or-later; HARFANG is LGPL-3.0/GPL-3.0/commercial, and bgfx is BSD-2-Clause. Upstream licenses and reproducible SDK/source references are included. Do not distribute an alpha without first validating physical hardware and reviewing dependency licensing.
+GitHub Actions pins the official HARFANG SDK and shader asset compiler 3.2.7, with compiled core resources from the pinned tutorial commit; first reuses the exact prior build's assets when available, otherwise recompiles. SDL2 provides legacy native windowing only. Attribution for original city source/model data and dependencies is included. Native Linux packaging remains a future stage.
 
-CLI example:
+Example:
 ```powershell
-.\CEBenchmark.exe --api dx11 --preset medium --resolution 1920x1080 --test all --label Windows --output results/windows.json
+.\CEBenchmark.exe --api dx11 --preset medium --resolution 1920x1080 --fullscreen --test all --label Windows --output results/windows.json
 ```
 ```sh
-wine CEBenchmark.exe --api dx11 --preset medium --resolution 1920x1080 --test all --label "Wine DXVK" --output results/wine.json
+wine CEBenchmark.exe --api dx11 --preset medium --resolution 1920x1080 --fullscreen --test all --label "Wine DXVK" --output results/wine.json
 ```
-Use the same physical adapter, executable, driver settings, resolution and preset. Verify actual runtime selection independently with driver overlays/logs.
 
-## Current limitations
-
-The scenes are original procedurally assembled geometry using Harfang PBR materials, fog and shadows, not photorealistic authored art. The alpha is intended to verify GPU output/parity and benchmark instrumentation before creating richer environments, texture sets, particle effects, screen-space reflections, and feature tests. The frame-time counter measures host submission/present loop, not independent display scanout, and GPU timing may be unavailable. Hosted CI compilation and CPU checks are not physical-GPU render validation. Native Linux packaging is a later stage.
+This version has not been independently validated with a physical GPU; do not distribute as a stable benchmark until rendering and counter parity have been confirmed.

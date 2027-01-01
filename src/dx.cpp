@@ -35,14 +35,29 @@ void timeout(std::chrono::steady_clock::time_point start){if(std::chrono::steady
 class DX9 final:public Renderer {
  ComPtr<IDirect3D9> api;ComPtr<IDirect3DDevice9> dev;ComPtr<IDirect3DVertexBuffer9> vb;ComPtr<IDirect3DIndexBuffer9> ib;ComPtr<IDirect3DVertexDeclaration9> decl;ComPtr<IDirect3DVertexShader9> vs;ComPtr<IDirect3DPixelShader9> ps;ComPtr<IDirect3DQuery9> query;
  std::vector<Range> draws;UINT vertex_count;
+ ComPtr<IDirect3DTexture9> overlay_texture;ComPtr<IDirect3DStateBlock9> overlay_state;
+ static constexpr unsigned ow=768,oh=96;bool overlay_ready=false;
+ std::string overlay_text;
+ void draw_overlay(){
+  if(!overlay_ready)return;
+  HR(overlay_state->Capture());
+  HR(dev->SetVertexShader(nullptr));HR(dev->SetPixelShader(nullptr));HR(dev->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1));
+  HR(dev->SetRenderState(D3DRS_ZENABLE,FALSE));HR(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));HR(dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));HR(dev->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));HR(dev->SetTexture(0,overlay_texture.Get()));
+  HR(dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1));HR(dev->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE));HR(dev->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_DISABLE));
+  HR(dev->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT));HR(dev->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT));
+  struct V{float x,y,z,w,u,v;};float width=float(std::min<unsigned>(ow,info.width-20)),height=width/ow*oh;
+  V v[]={{9.5f,9.5f,0,1,0,0},{9.5f+width,9.5f,0,1,1,0},{9.5f,9.5f+height,0,1,0,1},{9.5f+width,9.5f+height,0,1,1,1}};
+  HR(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,v,sizeof(V)));HR(overlay_state->Apply());HR(dev->SetVertexDeclaration(decl.Get()));HR(dev->SetVertexShader(vs.Get()));HR(dev->SetPixelShader(ps.Get()));HR(dev->SetStreamSource(0,vb.Get(),0,sizeof(Vertex)));HR(dev->SetIndices(ib.Get()));
+ }
+
 public:
  DX9(void* w,const Options& o,const World& world):draws(world.draws),vertex_count(UINT(world.vertices.size())){
  api.Attach(Direct3DCreate9(D3D_SDK_VERSION));if(!api)throw std::runtime_error("Direct3DCreate9 failed");
  D3DCAPS9 caps{};HR(api->GetDeviceCaps(D3DADAPTER_DEFAULT,D3DDEVTYPE_HAL,&caps));if(caps.VertexShaderVersion<D3DVS_VERSION(3,0)||caps.PixelShaderVersion<D3DPS_VERSION(3,0)||caps.MaxVertexIndex<vertex_count-1)throw std::runtime_error("DX9 requires hardware Shader Model 3.0 and 32-bit indices");
  for(auto& r:draws)if(r.count/3>caps.MaxPrimitiveCount)throw std::runtime_error("DX9 primitive limit");
- D3DPRESENT_PARAMETERS p{};p.BackBufferWidth=o.width;p.BackBufferHeight=o.height;p.BackBufferFormat=D3DFMT_X8R8G8B8;p.BackBufferCount=1;p.SwapEffect=D3DSWAPEFFECT_DISCARD;p.hDeviceWindow=hwnd(w);p.Windowed=TRUE;p.EnableAutoDepthStencil=TRUE;p.AutoDepthStencilFormat=D3DFMT_D24S8;p.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
+ D3DPRESENT_PARAMETERS p{};p.BackBufferWidth=o.width;p.BackBufferHeight=o.height;p.BackBufferFormat=D3DFMT_X8R8G8B8;p.BackBufferCount=1;p.SwapEffect=D3DSWAPEFFECT_DISCARD;p.hDeviceWindow=hwnd(w);p.Windowed=TRUE;p.EnableAutoDepthStencil=TRUE;p.AutoDepthStencilFormat=D3DFMT_D24S8;p.PresentationInterval=o.vsync?D3DPRESENT_INTERVAL_ONE:D3DPRESENT_INTERVAL_IMMEDIATE;
  HR(api->CreateDevice(D3DADAPTER_DEFAULT,D3DDEVTYPE_HAL,p.hDeviceWindow,D3DCREATE_HARDWARE_VERTEXPROCESSING,&p,&dev));
- D3DADAPTER_IDENTIFIER9 id{};HR(api->GetAdapterIdentifier(D3DADAPTER_DEFAULT,0,&id));info.adapter=id.Description;info.driver=std::string("D3D9 HAL / ")+id.Driver+" / "+std::to_string(HIWORD(id.DriverVersion.HighPart))+"."+std::to_string(LOWORD(id.DriverVersion.HighPart))+"."+std::to_string(HIWORD(id.DriverVersion.LowPart))+"."+std::to_string(LOWORD(id.DriverVersion.LowPart));info.uncapped=true;info.width=o.width;info.height=o.height;
+ D3DADAPTER_IDENTIFIER9 id{};HR(api->GetAdapterIdentifier(D3DADAPTER_DEFAULT,0,&id));info.adapter=id.Description;info.driver=std::string("D3D9 HAL / ")+id.Driver+" / "+std::to_string(HIWORD(id.DriverVersion.HighPart))+"."+std::to_string(LOWORD(id.DriverVersion.HighPart))+"."+std::to_string(HIWORD(id.DriverVersion.LowPart))+"."+std::to_string(LOWORD(id.DriverVersion.LowPart));info.uncapped=!o.vsync;info.width=o.width;info.height=o.height;info.vendor=id.VendorId;info.device=id.DeviceId;
  auto v=compile("VS","vs_3_0",true),pcode=compile("PS","ps_3_0",true);HR(dev->CreateVertexShader(static_cast<const DWORD*>(v->GetBufferPointer()),&vs));HR(dev->CreatePixelShader(static_cast<const DWORD*>(pcode->GetBufferPointer()),&ps));
  D3DVERTEXELEMENT9 elems[]={{0,0,D3DDECLTYPE_FLOAT3,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_POSITION,0},{0,12,D3DDECLTYPE_FLOAT3,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_NORMAL,0},{0,24,D3DDECLTYPE_FLOAT4,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_TEXCOORD,0},D3DDECL_END()};HR(dev->CreateVertexDeclaration(elems,&decl));
  UINT vbytes=UINT(world.vertices.size()*sizeof(Vertex)),ibytes=UINT(world.indices.size()*4);void* data;
@@ -50,9 +65,22 @@ public:
  HR(dev->CreateIndexBuffer(ibytes,D3DUSAGE_WRITEONLY,D3DFMT_INDEX32,D3DPOOL_DEFAULT,&ib,nullptr));HR(ib->Lock(0,0,&data,0));std::memcpy(data,world.indices.data(),ibytes);HR(ib->Unlock());
  HR(dev->SetVertexDeclaration(decl.Get()));HR(dev->SetVertexShader(vs.Get()));HR(dev->SetPixelShader(ps.Get()));HR(dev->SetStreamSource(0,vb.Get(),0,sizeof(Vertex)));HR(dev->SetIndices(ib.Get()));
  HR(dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));HR(dev->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE));HR(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));HR(dev->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESS));HR(dev->SetRenderState(D3DRS_LIGHTING,FALSE));HR(dev->SetRenderState(D3DRS_SRGBWRITEENABLE,FALSE));HR(dev->CreateQuery(D3DQUERYTYPE_EVENT,&query));
+ HR(dev->CreateTexture(ow,oh,1,0,D3DFMT_X8R8G8B8,D3DPOOL_MANAGED,&overlay_texture,nullptr));HR(dev->CreateStateBlock(D3DSBT_ALL,&overlay_state));
+ }
+ void set_overlay(const std::string& text)override{
+  if(text==overlay_text)return;overlay_text=text;
+  HDC dc=CreateCompatibleDC(nullptr);if(!dc)return;
+  BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=ow;bi.bmiHeader.biHeight=-int(oh);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+  void* pixels=nullptr;HBITMAP bitmap=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,&pixels,nullptr,0);
+  if(!bitmap||!pixels){if(bitmap)DeleteObject(bitmap);DeleteDC(dc);return;}
+  auto prev=SelectObject(dc,bitmap);auto brush=CreateSolidBrush(RGB(15,25,35));RECT area{0,0,ow,oh};FillRect(dc,&area,brush);DeleteObject(brush);
+  auto font=CreateFontA(-18,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,FIXED_PITCH,"Consolas");auto oldfont=SelectObject(dc,font);SetTextColor(dc,RGB(220,240,250));SetBkMode(dc,TRANSPARENT);
+  RECT bounds{8,4,ow-8,oh-4};DrawTextA(dc,text.c_str(),int(text.size()),&bounds,DT_LEFT|DT_NOPREFIX|DT_NOCLIP);GdiFlush();
+  D3DLOCKED_RECT locked{};if(SUCCEEDED(overlay_texture->LockRect(0,&locked,nullptr,0))){for(unsigned y=0;y<oh;++y)std::memcpy(static_cast<char*>(locked.pBits)+y*locked.Pitch,static_cast<const char*>(pixels)+y*ow*4,ow*4);overlay_texture->UnlockRect(0);overlay_ready=true;}
+  SelectObject(dc,oldfont);DeleteObject(font);SelectObject(dc,prev);DeleteObject(bitmap);DeleteDC(dc);
  }
  void render(const Frame& f)override{HR(dev->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,D3DCOLOR_COLORVALUE(f.data[20],f.data[21],f.data[22],1),1.f,0));HR(dev->BeginScene());HR(dev->SetVertexShaderConstantF(0,f.data.data(),8));HR(dev->SetPixelShaderConstantF(0,f.data.data(),8));
- for(auto r:draws)HR(dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,vertex_count,r.first,r.count/3));HR(dev->EndScene());HR(dev->Present(nullptr,nullptr,nullptr,nullptr));}
+ for(auto r:draws)HR(dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,vertex_count,r.first,r.count/3));draw_overlay();HR(dev->EndScene());HR(dev->Present(nullptr,nullptr,nullptr,nullptr));}
  void finish()override{HR(query->Issue(D3DISSUE_END));auto start=std::chrono::steady_clock::now();HRESULT r;while((r=query->GetData(nullptr,0,D3DGETDATA_FLUSH))==S_FALSE)timeout(start);HR(r);}
 };
 class DX10 final:public Renderer {

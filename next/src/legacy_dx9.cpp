@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "core.hpp"
+#ifdef _WIN32
+#include "../../src/core.hpp"
+#include "../../src/sdl.hpp"
+namespace ce {
+void dx9_tests(const ce::Options& opt,Result& result){
+ // Existing native D3D9 HAL backend; its legacy city workload is separate from the modern HARFANG workload.
+ ::Options old;old.api="dx9";old.profile=opt.preset=="low"?"low":"standard";old.width=opt.width;old.height=opt.height;old.fullscreen=opt.fullscreen;old.vsync=opt.vsync;
+ result.engine="Legacy city workload / native D3D9 SM3";result.actual_api="Direct3D 9 (HAL / SM3)";
+ std::cout<<"Initializing native Direct3D 9 legacy workload"<<std::endl;
+ auto world=make_world(opt.assets/"models.cebm",opt.preset=="low",opt.preset=="high");
+ SDL_SetMainReady();if(SDL_Init(SDL_INIT_VIDEO)!=0)throw std::runtime_error(SDL_GetError());
+ struct Quit{~Quit(){SDL_Quit();}} quit;
+ SDL_Window* raw=SDL_CreateWindow("City Evolution Benchmark — Direct3D 9",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,opt.width,opt.height,SDL_WINDOW_SHOWN|(opt.fullscreen?SDL_WINDOW_FULLSCREEN:0));
+ if(!raw)throw std::runtime_error(SDL_GetError());std::unique_ptr<SDL_Window,decltype(&SDL_DestroyWindow)> window(raw,SDL_DestroyWindow);
+ int w=0,h=0;SDL_GetWindowSize(raw,&w,&h);if(w!=opt.width||h!=opt.height)throw std::runtime_error("Selected fullscreen resolution is unavailable");
+ auto renderer=make_dx(raw,old,world);result.adapter=renderer->info.adapter+" / "+renderer->info.driver;
+ unsigned vendor=renderer->info.vendor,device=renderer->info.device;
+ std::cout<<result.actual_api<<" | "<<result.adapter<<" | "<<world.vertices.size()<<" vertices | "<<world.draws.size()<<" draws"<<std::endl;
+ for(int stage=0;stage<3;++stage){
+  SceneResult sr;sr.name=scenes[stage];sr.draws=world.draws.size();
+  TelemetryMonitor monitor(vendor,device);double start_measure=-1;
+  const double warmup=opt.smoke?.15:5.,duration=opt.smoke?.65:25.;
+  auto start=Clock::now(),last=start;double elapsed=0,ms=0,avg=0,overlay_at=-1;std::string pacing;
+  while(elapsed<warmup+duration){
+   SDL_Event e;while(SDL_PollEvent(&e))if(e.type==SDL_QUIT)throw std::runtime_error("Benchmark cancelled");
+   if(SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_ESCAPE])throw std::runtime_error("Benchmark cancelled");
+   int cw,ch;SDL_GetWindowSize(raw,&cw,&ch);if(cw!=w||ch!=h)throw std::runtime_error("Window resized, test invalidated");
+   bool measured=elapsed>=warmup;if(measured&&start_measure<0)start_measure=monitor.time();
+   double progress=measured?std::clamp((elapsed-warmup)/duration,0.,1.):0.;
+   if(elapsed-overlay_at>=.25){auto t=monitor.current();std::ostringstream o;o<<"DIRECT3D 9 | "<<sr.name<<" | "<<opt.preset<<(measured?" | TEST ":" | WARMUP ")<<int(progress*100)<<"%\n";
+    o<<"FPS "<<metric(avg>0?1000/avg:-1)<<"    "<<metric(ms)<<" ms    "<<pacing<<"\n";
+    o<<"CPU "<<metric(t.cpu)<<"%   GPU "<<metric(t.gpu)<<"%   Process CPU "<<metric(t.process_cpu)<<"%\n";
+    o<<"RAM "<<metric(t.ram,0)<<" / "<<metric(t.ram_total,0)<<" MiB   VRAM "<<metric(t.vram,0)<<" / "<<metric(t.vram_total,0)<<" MiB";renderer->set_overlay(o.str());overlay_at=elapsed;}
+   renderer->render(camera_frame(stage,progress,float(w)/h,opt.preset=="low"));
+   auto now=Clock::now();ms=std::chrono::duration<double,std::milli>(now-last).count();last=now;elapsed=std::chrono::duration<double>(now-start).count();avg=avg?avg*.9+.1*ms:ms;
+   pacing+=ms>33.3?'#':ms>16.7?'o':ms>8.3?'+':'.';if(pacing.size()>24)pacing.erase(pacing.begin());if(measured)sr.frames.push_back(ms);
+  }
+  renderer->finish();monitor.finish();sr.telemetry=monitor.since(start_measure);if(sr.frames.empty())throw std::runtime_error("No DX9 measured frames");result.scenes.push_back(std::move(sr));
+ }
+}
+}
+#else
+namespace ce {void dx9_tests(const Options&,Result&){throw std::runtime_error("Native D3D9 is available in the Windows build only");}}
+#endif

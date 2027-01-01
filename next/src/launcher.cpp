@@ -8,10 +8,10 @@
 #include <array>
 #include <cwchar>
 namespace {
-HWND api,preset,res,test,label,vsync,start,report,status;
+HWND api,preset,res,test,display,label,vsync,start,report,logs,status;
 HFONT font=nullptr,big=nullptr;
 HANDLE process=nullptr;
-std::filesystem::path base,output;
+std::filesystem::path base,output,logpath;
 HWND control(HWND parent,const wchar_t* cls,const wchar_t* text,DWORD style,int x,int y,int w,int h,int id=0,HFONT f=nullptr){
  auto hnd=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,x,y,w,h,parent,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
  SendMessageW(hnd,WM_SETFONT,reinterpret_cast<WPARAM>(f?f:font),TRUE);return hnd;
@@ -23,22 +23,28 @@ std::wstring value(HWND h){int n=GetWindowTextLengthW(h);std::wstring s(size_t(n
 std::wstring quote(const std::wstring& s){std::wstring q=L"\"";unsigned slash=0;for(wchar_t c:s){if(c==L'\\'){++slash;continue;}if(c==L'"'){q.append(slash*2+1,L'\\');q+=c;}else{q.append(slash,L'\\');q+=c;}slash=0;}q.append(slash*2,L'\\');q+=L'"';return q;}
 void run(HWND wnd){
  if(process)return;
- const wchar_t* apis[]={L"dx11",L"dx12",L"gl",L"vulkan"};const wchar_t* ps[]={L"low",L"medium",L"high"};const wchar_t* sizes[]={L"1280x720",L"1920x1080",L"2560x1440",L"3840x2160",L"1024x768",L"1600x900"};const wchar_t* modes[]={L"all",L"gpu",L"cpu"};
- int a=sel(api),p=sel(preset),r=sel(res),t=sel(test);if(a<0||p<0||r<0||t<0)return;
+ const wchar_t* apis[]={L"dx9",L"dx11",L"dx12",L"gl",L"vulkan"};const wchar_t* ps[]={L"low",L"medium",L"high"};const wchar_t* sizes[]={L"1280x720",L"1920x1080",L"2560x1440",L"3840x2160",L"1024x768",L"1600x900"};const wchar_t* modes[]={L"all",L"gpu",L"cpu"};
+ int a=sel(api),p=sel(preset),r=sel(res),t=sel(test),d=sel(display);if(a<0||p<0||r<0||t<0||d<0)return;
  const auto exe=base/L"CEBenchmark.exe";if(!std::filesystem::is_regular_file(exe)){MessageBoxW(wnd,L"CEBenchmark.exe is missing.",L"Cannot launch",MB_ICONERROR);return;}
- if(t!=2&&!std::filesystem::exists(base/L"assets"/apis[a]/L"core/shader/pbr.hps")){MessageBoxW(wnd,L"The selected renderer's compiled engine assets are missing.",L"Cannot launch",MB_ICONERROR);return;}
+ if(t!=2&&!(a==0?std::filesystem::exists(base/L"assets"/L"models.cebm"):std::filesystem::exists(base/L"assets"/apis[a]/L"core/shader/pbr.hps"))){MessageBoxW(wnd,L"The selected renderer's compiled engine assets are missing.",L"Cannot launch",MB_ICONERROR);return;}
  std::error_code ec;std::filesystem::create_directories(base/L"results",ec);if(ec){MessageBoxW(wnd,L"Cannot create results directory. Extract to a writable folder.",L"Cannot launch",MB_ICONERROR);return;}
  SYSTEMTIME time;GetLocalTime(&time);wchar_t name[110];swprintf(name,110,L"run-%04u%02u%02u-%02u%02u%02u-%03u.json",time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond,time.wMilliseconds);
- output=base/L"results"/name;
+ output=base/L"results"/name;logpath=output;logpath.replace_extension(L".log");
  auto environment=value(label);if(environment.empty())environment=L"Unspecified";
  // Keep paths relative to the writable package directory; user label is carefully quoted.
  std::wstring cmd=quote(exe.wstring())+L" --api "+apis[a]+L" --preset "+ps[p]+L" --resolution "+sizes[r]+L" --test "+modes[t]+L" --label "+quote(environment)+L" --output "+quote((std::filesystem::path(L"results")/name).wstring());
+ if(d==1)cmd+=L" --fullscreen";
  if(SendMessageW(vsync,BM_GETCHECK,0,0)==BST_CHECKED)cmd+=L" --vsync";
- STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
- if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,CREATE_NEW_CONSOLE,nullptr,base.c_str(),&si,&pi)){
+ SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
+ HANDLE out=CreateFileW(logpath.c_str(),GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+ HANDLE in=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+ if(out==INVALID_HANDLE_VALUE||in==INVALID_HANDLE_VALUE){if(out!=INVALID_HANDLE_VALUE)CloseHandle(out);if(in!=INVALID_HANDLE_VALUE)CloseHandle(in);MessageBoxW(wnd,L"Cannot create log file.",L"Cannot launch",MB_ICONERROR);return;}
+ STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESTDHANDLES;si.hStdInput=in;si.hStdOutput=out;si.hStdError=out;PROCESS_INFORMATION pi{};
+ BOOL launched=CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,base.c_str(),&si,&pi);CloseHandle(out);CloseHandle(in);
+ if(!launched){
   MessageBoxW(wnd,L"Could not start the benchmark executable.",L"Cannot launch",MB_ICONERROR);return;
  }
- CloseHandle(pi.hThread);process=pi.hProcess;EnableWindow(start,FALSE);EnableWindow(report,FALSE);set(status,L"Running benchmark... switch to the render window. Esc cancels.");SetTimer(wnd,1,350,nullptr);
+ CloseHandle(pi.hThread);process=pi.hProcess;EnableWindow(start,FALSE);EnableWindow(report,FALSE);EnableWindow(logs,TRUE);set(status,L"Running benchmark... switch to the render window. Esc cancels.");SetTimer(wnd,1,350,nullptr);
 }
 LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
  switch(m){
@@ -46,26 +52,29 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
   font=CreateFontW(-19,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
   big=CreateFontW(-32,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
   control(w,L"STATIC",L"City Evolution Benchmark",0,24,18,520,45,0,big);
-  control(w,L"STATIC",L"0.2 ALPHA  •  HARFANG / bgfx",0,26,65,520,30);
+  control(w,L"STATIC",L"0.3 ALPHA  •  HARFANG / bgfx",0,26,65,520,30);
   control(w,L"STATIC",L"Graphics API",0,28,115,220,27);
-  api=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,28,144,244,180,1);fill(api,std::array{L"DirectX 11",L"DirectX 12",L"OpenGL",L"Vulkan"},0);
+  api=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,28,144,244,220,1);fill(api,std::array{L"DirectX 9 (legacy city)",L"DirectX 11",L"DirectX 12",L"OpenGL",L"Vulkan"},1);
   control(w,L"STATIC",L"Quality preset",0,300,115,220,27);
   preset=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,300,144,244,140,2);fill(preset,std::array{L"Low",L"Medium",L"High"},1);
   control(w,L"STATIC",L"Resolution",0,28,197,220,27);
   res=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,28,226,244,210,3);fill(res,std::array{L"1280 × 720",L"1920 × 1080",L"2560 × 1440",L"3840 × 2160",L"1024 × 768",L"1600 × 900"},1);
   control(w,L"STATIC",L"Test suite",0,300,197,220,27);
-  test=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,300,226,244,150,4);fill(test,std::array{L"CPU + GPU (full suite)",L"GPU only",L"CPU only"},0);
-  control(w,L"STATIC",L"Environment label (e.g. Windows, Wine DXVK)",0,28,277,516,27);
-  label=control(w,L"EDIT",L"Windows",WS_BORDER|WS_TABSTOP|ES_AUTOHSCROLL,28,307,516,33,5);SendMessageW(label,EM_SETLIMITTEXT,128,0);
+  test=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,300,226,244,180,4);fill(test,std::array{L"CPU + GPU (full suite)",L"GPU only",L"CPU only"},0);
+  control(w,L"STATIC",L"Display mode",0,28,277,220,27);
+  display=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,28,307,244,150,7);fill(display,std::array{L"Windowed",L"Fullscreen"},1);
+  control(w,L"STATIC",L"Environment label",0,300,277,244,27);
+  label=control(w,L"EDIT",L"Windows",WS_BORDER|WS_TABSTOP|ES_AUTOHSCROLL,300,307,244,33,5);SendMessageW(label,EM_SETLIMITTEXT,128,0);
   vsync=control(w,L"BUTTON",L"VSync (diagnostic; not scored)",BS_AUTOCHECKBOX|WS_TABSTOP,28,359,516,31,6);
-  start=control(w,L"BUTTON",L"Run benchmark",BS_DEFPUSHBUTTON|WS_TABSTOP,28,411,250,46,10);
-  report=control(w,L"BUTTON",L"Open results",BS_PUSHBUTTON|WS_TABSTOP,294,411,250,46,11);EnableWindow(report,FALSE);
+  start=control(w,L"BUTTON",L"Run benchmark",BS_DEFPUSHBUTTON|WS_TABSTOP,28,411,170,46,10);
+  report=control(w,L"BUTTON",L"Open results",BS_PUSHBUTTON|WS_TABSTOP,207,411,164,46,11);EnableWindow(report,FALSE);logs=control(w,L"BUTTON",L"Open log",BS_PUSHBUTTON|WS_TABSTOP,380,411,164,46,12);EnableWindow(logs,FALSE);
   status=control(w,L"STATIC",L"Ready. The renderer is checked before any measured frames.",SS_LEFT,28,480,516,76);
   return 0;}
  case WM_COMMAND:
   if(LOWORD(a)==10&&HIWORD(a)==BN_CLICKED){run(w);return 0;}
+  if(LOWORD(a)==12&&HIWORD(a)==BN_CLICKED){if(std::filesystem::exists(logpath))ShellExecuteW(w,L"open",logpath.c_str(),nullptr,base.c_str(),SW_SHOWNORMAL);return 0;}
   if(LOWORD(a)==11&&HIWORD(a)==BN_CLICKED){auto p=output;p.replace_extension(L".html");if(std::filesystem::exists(p))ShellExecuteW(w,L"open",p.c_str(),nullptr,base.c_str(),SW_SHOWNORMAL);return 0;}break;
- case WM_TIMER:if(process&&WaitForSingleObject(process,0)==WAIT_OBJECT_0){DWORD code=1;GetExitCodeProcess(process,&code);CloseHandle(process);process=nullptr;KillTimer(w,1);EnableWindow(start,TRUE);auto p=output;p.replace_extension(L".html");bool success=code==0&&std::filesystem::exists(p);EnableWindow(report,success);set(status,success?L"Complete. Click Open results for scores and frame-pacing graphs.":L"Test failed or cancelled. No completed result was accepted.");}return 0;
+ case WM_TIMER:if(process&&WaitForSingleObject(process,0)==WAIT_OBJECT_0){DWORD code=1;GetExitCodeProcess(process,&code);CloseHandle(process);process=nullptr;KillTimer(w,1);EnableWindow(start,TRUE);auto p=output;p.replace_extension(L".html");bool success=code==0&&std::filesystem::exists(p);EnableWindow(report,success);set(status,success?L"Complete. Open results for scores, hardware load and frame pacing.":L"Test failed or cancelled. Click Open log for renderer/error details.");}return 0;
  case WM_CLOSE:if(process){MessageBoxW(w,L"Close the benchmark using Esc first.",L"Benchmark is running",MB_OK|MB_ICONINFORMATION);return 0;}DestroyWindow(w);return 0;
  case WM_DESTROY:if(process)CloseHandle(process);if(font)DeleteObject(font);if(big)DeleteObject(big);PostQuitMessage(0);return 0;
  }
@@ -73,7 +82,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
 }
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
- wchar_t path[32768];DWORD n=GetModuleFileNameW(nullptr,path,32768);if(!n||n==32768)return 1;base=std::filesystem::path(path).parent_path();
+ SetProcessDPIAware();wchar_t path[32768];DWORD n=GetModuleFileNameW(nullptr,path,32768);if(!n||n==32768)return 1;base=std::filesystem::path(path).parent_path();
  WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=instance;wc.hCursor=LoadCursor(nullptr,IDC_ARROW);wc.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);wc.lpszClassName=L"CEBenchmarkLauncher";if(!RegisterClassW(&wc))return 1;
  RECT r{0,0,574,565};AdjustWindowRect(&r,WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX,FALSE);
  HWND wnd=CreateWindowW(wc.lpszClassName,L"CE Benchmark | Configuration",WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,nullptr,nullptr,instance,nullptr);if(!wnd)return 1;ShowWindow(wnd,show);UpdateWindow(wnd);

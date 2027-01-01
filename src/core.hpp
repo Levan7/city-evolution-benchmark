@@ -20,18 +20,19 @@ struct World { std::vector<Vertex> vertices; std::vector<uint32_t> indices; std:
 struct Frame { std::array<float,32> data{}; };
 inline constexpr const char* scenes[]={"Riverfront","Alpine Crossing","City Lights"};
 inline constexpr const char* version="0.1.0";
-World make_world(const std::filesystem::path& model_path, bool low);
+World make_world(const std::filesystem::path& model_path, bool low,bool high=false);
 Frame camera_frame(int scene,double t,float aspect,bool low);
-struct Options {std::string api="gl",profile="standard"; int width=1280,height=720; double seconds=20,warmup=5; bool smoke=false; std::filesystem::path assets="assets",output="results.json";};
+struct Options {std::string api="gl",profile="standard"; int width=1280,height=720; double seconds=20,warmup=5; bool smoke=false,fullscreen=false,vsync=false; std::filesystem::path assets="assets",output="results.json";};
 struct Stats { double mean_fps{},p50_ms{},p95_ms{},p99_ms{},low1_fps{},seconds{}; size_t frames{}; };
 Stats calculate_stats(const std::vector<double>& ms);
-struct DeviceInfo {std::string adapter,driver; bool uncapped=false,software=false; int width=0,height=0;};
+struct DeviceInfo {std::string adapter,driver; bool uncapped=false,software=false; int width=0,height=0;unsigned vendor=0,device=0;};
 class Renderer {
 public:
  DeviceInfo info;
  virtual ~Renderer()=default;
  virtual void render(const Frame& f)=0;
  virtual void finish()=0;
+ virtual void set_overlay(const std::string&){}
  virtual void capture_next(const std::filesystem::path&){throw std::runtime_error("Image capture is only available in the OpenGL diagnostic mode");}
 };
 std::unique_ptr<Renderer> make_gl(void* window,const Options&,const World&);

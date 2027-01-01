@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     runs-on: windows-2022
@@ -34,10 +35,17 @@ jobs:
           "HGSDK=$sdk" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "HGC=$($assetc.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           Get-FileHash deps/sdk.zip,deps/assetc.zip -Algorithm SHA256
+      - name: Install native SDL2 windowing library for Direct3D 9
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install sdl2:x64-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Reconstruct original city models for the native legacy suite
+        run: python tools/unpack-models.py
       - name: Compile native executable and Windows launcher
         shell: pwsh
         run: |
-          cmake -S next -B next-build -A x64 "-DHG_CPPSDK_PATH=$env:HGSDK"
+          cmake -S next -B next-build -A x64 "-DHG_CPPSDK_PATH=$env:HGSDK" "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build next-build --config Release --parallel 3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -46,8 +54,37 @@ jobs:
           ctest --test-dir next-build -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $apis = & next-build/Release/CEBenchmark.exe --list-apis
-          if ($LASTEXITCODE -ne 0 -or "$apis" -notmatch 'dx11 dx12 gl vulkan') { throw 'Renderer list incorrect' }
+          if ($LASTEXITCODE -ne 0 -or "$apis" -notmatch 'dx9 dx11 dx12 gl vulkan') { throw 'Renderer list incorrect' }
+      - name: Reuse exact previously compiled core shader assets
+        id: old_assets
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: CityEvolution-Benchmark-0.2-Harfang-Windows-x64
+          repository: ${{ github.repository }}
+          run-id: 53125238573
+          github-token: ${{ github.token }}
+          path: deps/old-assets
+      - name: Verify and extract the pinned compiled core
+        id: extract_assets
+        shell: pwsh
+        run: |
+          $ok = $false
+          try {
+            Expand-Archive deps/old-assets/CityEvolution-Benchmark-0.2-Harfang-Windows-x64.zip deps/old-package -Force
+            $ok = $true
+            foreach($api in @('dx11','dx12','gl','vulkan')) {
+              $path = "deps/old-package/assets/$api/core/shader"
+              if (!(Test-Path "$path/pbr.hps") -or @(Get-ChildItem $path -File | Where-Object Name -Match 'pbr.*(bin|vs|fs)').Count -lt 2) { $ok = $false }
+            }
+            if ($ok) {
+              New-Item -ItemType Directory -Force next-build/Release/assets | Out-Null
+              Copy-Item deps/old-package/assets/* next-build/Release/assets -Recurse -Force
+            }
+          } catch { $ok = $false; Write-Host $_ }
+          "reused=$($ok.ToString().ToLower())" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
       - name: Get pinned engine core shader resources
+        if: steps.extract_assets.outputs.reused != 'true' 
         shell: pwsh
         run: |
           git clone --filter=blob:none --no-checkout https://github.com/harfang3d/tutorials-hg2.git deps/core-source
@@ -58,6 +95,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path deps/core-source/resources/core/shader/pbr.hps)) { throw 'Core PBR resources missing' }
       - name: Compile assets for every modern native renderer
+        if: steps.extract_assets.outputs.reused != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -74,6 +112,23 @@ jobs:
             if ($binaries.Count -lt 2) { throw "Missing compiled shader variants: $key" }
             Write-Host "$key compiled shader assets: $($binaries.Count)"
           }
+      - name: Stage legacy model data and check each native renderer
+        shell: pwsh
+        run: |
+          Copy-Item assets/models.cebm next-build/Release/assets/
+          New-Item -ItemType Directory -Force next-build/Release/diagnostics | Out-Null
+          Push-Location next-build/Release
+          foreach($api in @('dx9','dx11','dx12','gl','vulkan')) {
+            $stdout = "diagnostics/$api.log"
+            $stderr = "diagnostics/$api.err"
+            try {
+              $p = Start-Process -FilePath ".\CEBenchmark.exe" -ArgumentList "--api $api --preset low --resolution 640x360 --test gpu --smoke --output diagnostics/$api.json" -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$p.WaitForExit(35000)) { $p.Kill(); $p.WaitForExit(); "$api timed out on hosted runner" | Out-File -Append $stderr }
+              else { "$api exit code: $($p.ExitCode)" | Out-File -Append $stderr }
+            } catch { $_ | Out-File -Append $stderr }
+            Get-Content $stdout,$stderr -Tail 20 -ErrorAction SilentlyContinue
+          }
+          Pop-Location
       - name: Package Windows prototype and attribution
         shell: pwsh
         run: |
@@ -82,7 +137,9 @@ jobs:
           New-Item -ItemType Directory -Force $dir,"$dir/licenses" | Out-Null
           Copy-Item next-build/Release/CEBenchmark.exe,next-build/Release/CEBenchmark-Launcher.exe,next/README.md $dir
           Get-ChildItem next-build/Release -Filter *.dll | Copy-Item -Destination $dir
-          Copy-Item next-build/Release/assets $dir -Recurse
+          Copy-Item next-build/Release/assets,next-build/Release/diagnostics $dir -Recurse
+          Copy-Item COPYING*.txt,assets/credits.txt $dir/licenses
+          Copy-Item "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/share/sdl2/copyright" "$dir/licenses/SDL2.txt" -ErrorAction SilentlyContinue
           # Supply upstream license/source references alongside the runtime.
           $src = 'https://raw.githubusercontent.com/harfang3d/harfang3d/v3.2.7'
           foreach($file in @('LICENSE','LICENSE.GPL3','LICENSE-3RD-PARTIES')){
@@ -95,10 +152,10 @@ jobs:
           Engine core resources: https://github.com/harfang3d/tutorials-hg2/tree/d4b4e654d5bd0cf3650d4936dfb08967b846fac2/resources/core
           Application corresponding source: https://github.com/Levan7/city-evolution-benchmark/tree/v0.2-harfang/next
           '@ | Out-File -Encoding utf8 "$dir/licenses/SOURCE.txt"
-          Compress-Archive -Path "$dir/*" -DestinationPath CityEvolution-Benchmark-0.2-Harfang-Windows-x64.zip
+          Compress-Archive -Path "$dir/*" -DestinationPath CityEvolution-Benchmark-0.3-Harfang-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: CityEvolution-Benchmark-0.2-Harfang-Windows-x64
-          path: CityEvolution-Benchmark-0.2-Harfang-Windows-x64.zip
+          name: CityEvolution-Benchmark-0.3-Harfang-Windows-x64
+          path: CityEvolution-Benchmark-0.3-Harfang-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
