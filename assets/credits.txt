@@ -1,0 +1,280 @@
+CITY EVOLUTION
+
+City Evolution by Levan
+
+Developed by Biscuit Maker Games
+
+Game direction, development, original systems, visual redesign and release management: Levan.
+
+studio76@mail.com
+
+Build a city. Shape its future.
+
+An open-source city-building simulation with working transport, production chains, city politics, public services, autonomous mayors, seasonal weather and historical development.
+
+Music and art
+
+Preview 36 ambient soundtrack created for City Evolution with OpenAI Sound. The remastered classic soundtrack retains its original artist credits.
+
+Source and license
+
+City Evolution builds on the original source and assets of LinCity-NG. The project remains free and open-source under GPL-2.0-or-later; original copyright and asset license notices remain intact. Select Upstream credits for the original project acknowledgments.
+
+Source, releases, player wiki and license files: github.com/Levan7/city-evolution
+
+City Evolution builds on the original LinCity and LinCity-NG source code and assets. The original contributor acknowledgments and license notice are preserved below.
+
+LinCity-NG: original project credits
+
+Original Idea and Code
+
+Ian J. Peters
+    1995 - 1997
+
+Gregory Sharp
+    <gregsharp@geocities.com>
+    1997 - 2005
+
+Cory Keasling
+    2000 - 2004
+
+Code
+
+Alain Baeckeroot
+    <alain.baeckeroot@laposte.net>
+    2007 - 2011
+
+David Bears
+    <dbear4q@gmail.com>
+    2022 - 2024
+
+Wolfgang Becker
+    <uafr@gmx.de>
+    2005 - 2019
+
+Matthias Braun
+    <matze@braunis.de>
+    2005 - 2007
+
+Edu Garcia
+    2023
+
+Jaky
+    <jaky_lincity@mail.ru>
+    2009
+
+David Kamphausen
+    <david.kamphausen@web.de>
+    2005
+
+Heikki Ketoharju
+    <heikki.ketoharju@gmail.com>
+    2012
+
+Christian Kramberger
+    
+      <Christian.Kramberger-Kaplan@univie.ac.at>
+    
+    2013, 2017, 2021
+
+Taj Morton
+    2004
+
+Leonid Myravyev
+    <asm@asm.pp.ru>
+    2014
+
+Fabio Pedretti
+    <pedretti.fabio@gmail.com>
+    2024
+
+Marc Young
+    <myoung008@gmail.com>
+    2026
+
+Graphics
+
+Christoph Brill
+    <egore@gmx.de>
+    2005
+
+Ivar ten Cate
+    <varivar@gmail.com>
+    2008 - 2014
+
+Willy Dumaz
+    <willydumaz@arcor.de>
+    2009
+
+Ken Hirsch
+    2005
+
+Ingo Ruhnke
+    <grumbel@gmx.de>
+    2005
+
+Publicdomainvectors.org
+    2024
+
+Sound and Music
+
+Paulo Augusto
+    2005
+
+Robert van Herk
+    2005 - 2006
+
+Pronobozo
+    <pronobozo@pronobozo.com>
+    2005
+
+Translation
+
+ca –
+    Joan Padró
+    2005
+
+ca –
+    Alfred Galitó Trilla
+    2008
+
+cs –
+    Ondrej Novy
+    2006
+
+cs –
+    Jan Kalab
+    2006
+
+cs –
+    Tomáš Velecký
+    2010
+
+de –
+    Michael Skiba
+    2007
+
+de –
+    Tobias L.
+    2011
+
+de –
+    Wolfgang Becker
+    <uafr@gmx.de>
+    2007 - 2009
+
+el –
+    Yannis Kaskamanidis and
+    students from 5th grade of 2nd Experimental Primary School of Florina
+    2009
+
+es –
+    Jorge González González
+    2005
+
+fr –
+    Arnaud Quette
+    2005
+
+fr –
+    Laurent Rocher
+    2006
+
+fr –
+    Alain Baeckeroot
+    <alain.baeckeroot@laposte.net>
+    2007 - 2011
+
+gd –
+    <fios@foramnagaidhlig.net>
+    2013 - 2014
+
+gl –
+    Xabier Cancela
+    2008
+
+hu –
+    Captain Picard
+    <pikarkapitany@gmail.com>
+
+ja –1f5f88eef97a2a3bcbe6d5cd7f0cfb27dc882b28
+    MH35
+    2008
+
+nl –
+    Nathan Samson
+    2005
+
+nl –
+    Ronald Stroethoff
+    2006
+
+nl –
+    Ivar ten Cate
+    <varivar@gmail.com>
+    2009
+
+pl –
+    Michał Drzał
+    2006
+
+pl –
+    Piotr Pacholak
+    2006
+
+pt_BR –
+    Jose Carlos Medeiros
+    2007
+
+pt_BR –
+    Nilo Menezes
+    2007
+
+ru –
+    Leonid Myravyev
+    <asm@asm.pp.ru>
+    2007 - 2014
+
+sv –
+    Daniel Nylander
+    2005 - 2009
+
+tr –
+    Uyg Y.
+    2008
+
+zh_CN –
+    Chang (Karen) Long
+    <karenlong0123@gmail.com>
+    2013
+
+zh_CN –
+    Xu Zhang
+    <mirandazhang2010@gmail.com>
+    2013
+
+zh_CN –
+    Ying Zhou
+    <yzhou@miis.edu>
+    2013
+
+zh_CN –
+    Ana Zaytseva
+    <ana0119@gmail.com>
+    2013
+
+License
+
+This program is free software; you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation; either version 2 of the License, or
+    (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along
+    with this program; if not, write to the Free Software Foundation, Inc.,
+    51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.

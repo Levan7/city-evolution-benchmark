@@ -1,0 +1,6 @@
+{
+"version":"0.1.0","api":"gl","label":"Software validation only","profile":"standard","platform":"Linux","window_driver":"offscreen","adapter":"llvmpipe (LLVM 19.1.7, 256 bits)","driver":"Mesa / 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1","width":960,"height":540,"uncapped":true,"software":true,"smoke":true,"rankable":false,"warmup_seconds":0.00000,"target_seconds_per_scene":0.50000,"vertices":1935560,"triangles_per_frame":832227,"draws_per_frame":1030,"score":null,"scenes":[
+{"name":"Riverfront","stats":{"frames":5,"seconds":0.56590,"mean_fps":8.83550,"p50_ms":110.49626,"p95_ms":126.34163,"p99_ms":126.34163,"slowest_1pct_mean_fps":7.91505},"frame_ms":[101.53394,126.34163,103.87048,110.49626,123.65651]},
+{"name":"Alpine Crossing","stats":{"frames":10,"seconds":0.54768,"mean_fps":18.25896,"p50_ms":50.23432,"p95_ms":75.06830,"p99_ms":75.06830,"slowest_1pct_mean_fps":13.32120},"frame_ms":[48.00809,67.84852,75.06830,33.76495,50.23432,44.99922,42.51331,61.66367,60.39167,63.18418]},
+{"name":"City Lights","stats":{"frames":9,"seconds":0.53737,"mean_fps":16.74815,"p50_ms":49.77524,"p95_ms":100.70393,"p99_ms":100.70393,"slowest_1pct_mean_fps":9.93010},"frame_ms":[100.70393,98.25150,68.85384,50.83507,49.77524,46.48608,39.19248,36.50276,46.77175]}
+]}

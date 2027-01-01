@@ -1,0 +1,10 @@
+build/
+build-*/
+model-source/.godot/
+results/
+results.json
+*.ppm
+__pycache__/
+
+/assets/models.cebm
+/assets/models.tmp

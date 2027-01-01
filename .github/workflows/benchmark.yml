@@ -1,0 +1,54 @@
+name: Windows benchmark build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct and verify exact benchmark asset
+        run: python tools/unpack-models.py
+      - name: Install native graphics SDK dependencies
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install sdl2:x64-windows vulkan:x64-windows 'glslang[core,tools]:x64-windows'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile Windows x64 (all six native APIs)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel 3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify geometry, workloads and compiled shader profiles
+        shell: pwsh
+        run: |
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $apis = & build/Release/cebenchmark.exe --list-apis
+          Write-Host $apis
+          foreach ($api in @('dx9','dx10','dx11','dx12','gl','vulkan')) {
+            if ($apis -notmatch "\b$api\b") { throw "API missing: $api" }
+          }
+      - name: Package portable Windows test build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path package | Out-Null
+          Copy-Item build/Release/cebenchmark.exe,build/Release/SDL2.dll,Run-Benchmark.cmd,README.md,COPYING*.txt,ASSET-SHA256.txt package
+          Copy-Item build/Release/assets,licenses,previews package -Recurse
+          New-Item -ItemType Directory -Path package/tools | Out-Null
+          Copy-Item tools/compare.py package/tools
+          Copy-Item assets/credits.txt package/assets/
+          Get-FileHash package/cebenchmark.exe -Algorithm SHA256 | Format-List | Out-File package/BUILD-SHA256.txt
+          Compress-Archive -Path package/* -DestinationPath CityEvolution-Benchmark-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CityEvolution-Benchmark-Windows-x64
+          path: CityEvolution-Benchmark-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30

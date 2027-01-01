@@ -1,0 +1,5 @@
+config_version=5
+[application]
+config/name="City Evolution benchmark asset export"
+[rendering]
+renderer/rendering_method="gl_compatibility"
