@@ -21,9 +21,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'SDK download failed' }
           curl.exe -fL --retry 2 "$release/assetc-win-x64-3.2.7.zip" -o deps/assetc.zip
           if ($LASTEXITCODE -ne 0) { throw 'Asset compiler download failed' }
-          Expand-Archive deps/sdk.zip deps/sdk -Force
+          if ((Get-FileHash deps/sdk.zip -Algorithm SHA256).Hash -ne 'F8AEA93BE92612CC66D8B5948F6720CD79216C8B73BECD7A9835BAD78E5773CA') { throw 'SDK checksum mismatch' }
+          if ((Get-FileHash deps/assetc.zip -Algorithm SHA256).Hash -ne '6521CA65A10F237B6FA474EB953861360235507E7A1DBFB6E5AF9C89A747F84F') { throw 'Asset compiler checksum mismatch' }
+          Expand-Archive deps/sdk.zip deps/cppsdk -Force
           Expand-Archive deps/assetc.zip deps/assetc -Force
-          $config = Get-ChildItem deps/sdk -Recurse -Filter harfangConfig.cmake | Select-Object -First 1
+          $config = Get-ChildItem deps/cppsdk -Recurse -Filter harfangConfig.cmake | Select-Object -First 1
           if (!$config) { throw 'HARFANG package configuration missing' }
           # The package may be nested below cppsdk/cmake.
           $sdk = $config.Directory.Parent.FullName
