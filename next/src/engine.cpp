@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "core.hpp"
+#include <bgfx/bgfx.h>
+#include "engine/assets.h"
+#include "engine/create_geometry.h"
+#include "engine/forward_pipeline.h"
+#include "engine/model_builder.h"
+#include "engine/scene.h"
+#include "engine/scene_forward_pipeline.h"
+#include "platform/input_system.h"
+#include "platform/window_system.h"
+#include <random>
+#include <memory>
+namespace ce {
+namespace {
+constexpr float pi=3.14159265358979323846f;
+using V=hg::Vec3;
+using M=hg::Material;
+using R=hg::ModelRef;
+bgfx::RendererType::Enum renderer_type(const std::string& api){
+ if(api=="dx11")return bgfx::RendererType::Direct3D11;
+ if(api=="dx12")return bgfx::RendererType::Direct3D12;
+ if(api=="gl")return bgfx::RendererType::OpenGL;
+ if(api=="vulkan")return bgfx::RendererType::Vulkan;
+ throw std::runtime_error("Unsupported renderer");
+}
+float terrain(float x,float z){
+ float ridge=8.f*std::exp(-std::pow((std::abs(x)-39.f)/15.f,2.f));
+ return ridge+1.3f*std::sin(x*.19f)*std::cos(z*.12f)+.5f*std::sin((x+z)*.39f)+.23f*std::cos(x*.79f-z*.61f);
+}
+V normal(float x,float z){float a=(terrain(x-.1f,z)-terrain(x+.1f,z))/.2f,b=(terrain(x,z-.1f)-terrain(x,z+.1f))/.2f;float m=std::sqrt(a*a+1+b*b);return {a/m,1/m,b/m};}
+hg::Mat4 trs(V p,V size,V rotation={0,0,0}){return hg::TransformationMat4(p,rotation,size);}
+struct World {
+ hg::Scene scene;
+ hg::Node camera;
+ std::vector<hg::Node> animated;
+ std::vector<V> animation_origin;
+ std::string name;
+};
+struct SceneFactory{
+ hg::PipelineResources& res;Preset p;bgfx::VertexLayout layout;hg::PipelineProgramRef program;
+ R cube,cylinder,sphere,cone;
+ M stone,rock,grass,snow,bark,pineA,pineB,metal,panel,glass,amber,teal,ground;
+ std::mt19937 rng{0xC1705u};
+ float random(float a,float b){return a+(b-a)*(float(rng()>>8)/16777216.f);}
+ M material(float r,float g,float b,float rough,float metallic=0,float emission=0){
+  M m=hg::CreateMaterial(program,"uBaseOpacityColor",hg::Vec4(r,g,b,1),"uOcclusionRoughnessMetalnessColor",hg::Vec4(1,rough,metallic,1));
+  if(emission>0)hg::SetMaterialValue(m,"uSelfColor",hg::Vec4(r*emission,g*emission,b*emission,1));
+  hg::SetMaterialFaceCulling(m,hg::FC_Disabled);return m;
+ }
+ SceneFactory(hg::PipelineResources& rr,Preset pp):res(rr),p(pp){
+  layout.begin().add(bgfx::Attrib::Position,3,bgfx::AttribType::Float).add(bgfx::Attrib::Normal,3,bgfx::AttribType::Float).add(bgfx::Attrib::TexCoord0,2,bgfx::AttribType::Float).end();
+  program=hg::LoadPipelineProgramRefFromAssets("core/shader/pbr.hps",res,hg::GetForwardPipelineInfo());
+  if(!res.programs.IsValidRef(program))throw std::runtime_error("PBR shader assets failed to load");
+  cube=res.models.Add("cube",hg::CreateCubeModel(layout,1,1,1));
+  cylinder=res.models.Add("cylinder",hg::CreateCylinderModel(layout,.5f,1,p.detail*2));
+  sphere=res.models.Add("sphere",hg::CreateSphereModel(layout,.5f,p.detail,p.detail*2));
+  cone=res.models.Add("cone",hg::CreateConeModel(layout,.5f,1,p.detail*2));
+  stone=material(.33f,.35f,.32f,.87f);rock=material(.19f,.22f,.24f,.93f);grass=material(.15f,.22f,.12f,.96f);snow=material(.71f,.81f,.86f,.68f);
+  bark=material(.17f,.105f,.065f,.96f);pineA=material(.045f,.19f,.115f,.91f);pineB=material(.09f,.25f,.17f,.89f);
+  metal=material(.34f,.39f,.43f,.35f,.68f);panel=material(.12f,.17f,.23f,.52f,.32f);glass=material(.055f,.23f,.27f,.16f,.45f);
+  amber=material(.72f,.32f,.05f,.42f,.05f,2.5f);teal=material(.07f,.54f,.64f,.32f,.1f,2);ground=material(.20f,.24f,.28f,.72f,.1f);
+ }
+ hg::Node add(World& w,R r,const M& m,V pos,V scale,V rot={0,0,0}){return hg::CreateObject(w.scene,trs(pos,scale,rot),r,{m});}
+ void camera(World& w,V pos,V target){
+  w.camera=hg::CreateCamera(w.scene,hg::Mat4LookAt(pos,target),.15f,220.f,hg::Deg(68.f));w.scene.SetCurrentCamera(w.camera);
+ }
+ void environment(World& w,hg::Color clear,hg::Color ambient,hg::Color sun,V angles){
+  w.scene.canvas.color=clear;w.scene.environment.ambient=ambient;w.scene.environment.fog_color=clear;w.scene.environment.fog_near=65;w.scene.environment.fog_far=180;
+  hg::CreateLinearLight(w.scene,hg::TransformationMat4(V{0,30,0},angles),sun,2.0f,sun,.7f,0,hg::LST_Map,.0007f);
+ }
+ R terrain_mesh(){
+  hg::ModelBuilder b;int n=p.terrain;float step=132.f/float(n);
+  for(int mat=0;mat<3;++mat){
+   for(int z=0;z<n;++z)for(int x=0;x<n;++x){
+    float a=-66+x*step,d=-66+z*step;float ht=terrain(a+.5f*step,d+.5f*step);
+    int kind=ht>7.5f?2:ht>4.6f?1:0;if(kind!=mat)continue;
+    auto vertex=[&](float px,float pz){return b.AddVertex(hg::MakeVertex({px,terrain(px,pz),pz},normal(px,pz),{px*.07f,pz*.07f}));};
+    auto i0=vertex(a,d),i1=vertex(a,d+step),i2=vertex(a+step,d+step),i3=vertex(a+step,d);b.AddTriangle(i0,i1,i2);b.AddTriangle(i0,i2,i3);
+   }b.EndList(uint16_t(mat));
+  }
+  return res.models.Add("alpine-terrain",b.MakeModel(layout,hg::MOL_Minimal));
+ }
+ R tree_mesh(int style){
+  // Original, tiered conifer branch geometry. 2 material groups with irregular radii and silhouettes.
+  hg::ModelBuilder b;int sides=p.detail+style*2;
+  for(int material=0;material<2;++material){
+   for(int layer=0;layer<8;++layer){if((layer&1)!=material)continue;float y=.85f+layer*.51f, radius=1.45f*(1-layer*.095f),height=1.65f-layer*.10f;
+    auto tip=b.AddVertex(hg::MakeVertex({0,y+height,0},{0,1,0},{.5f,1}));
+    std::vector<hg::VtxIdxType> rim;
+    for(int j=0;j<sides;++j){float ang=2*pi*j/sides,rr=radius*(.82f+.18f*std::sin(ang*5+layer*1.3f+style));float yy=y+.11f*std::cos(ang*7+layer);
+      rim.push_back(b.AddVertex(hg::MakeVertex({std::cos(ang)*rr,yy,std::sin(ang)*rr},{std::cos(ang)*.72f,.69f,std::sin(ang)*.72f},{float(j)/sides,0})));
+    }for(int j=0;j<sides;++j)b.AddTriangle(rim[j],rim[(j+1)%sides],tip);
+   }b.EndList(uint16_t(material));
+  }return res.models.Add(("tree-"+std::to_string(style)).c_str(),b.MakeModel(layout,hg::MOL_Minimal));
+ }
+ std::unique_ptr<World> alpine(){
+  auto w=std::make_unique<World>();w->name="Pine Basin";
+  environment(*w,{.32f,.45f,.58f,1},{.20f,.25f,.31f,1},{1,.82f,.59f,1},{.82f,-.75f,0});
+  auto t=terrain_mesh();hg::CreateObject(w->scene,hg::Mat4::Identity,t,{grass,rock,snow});
+  R trees[3]={tree_mesh(0),tree_mesh(1),tree_mesh(2)};
+  rng.seed(0xA1711u);
+  for(int i=0;i<p.trees;++i){float x=random(-59,59),z=random(-59,59);
+   if(std::abs(x)<14&&std::abs(z)<23) x+=x<0?-20.f:20.f;
+   float s=random(.7f,1.8f),y=terrain(x,z),rot=random(0,2*pi);
+   hg::CreateObject(w->scene,trs({x,y,z},{s,s,s},{0,rot,0}),trees[i%3],{pineA,pineB});
+   add(*w,cylinder,bark,{x,y+1.25f*s,z},{.26f*s,2.5f*s,.26f*s});
+  }
+  // An original ruined observatory, terraced blocks, pillars, rings and illuminated beacons.
+  for(int i=0;i<3;++i)add(*w,cube,stone,{0,terrain(0,0)+.8f*i,4},{19.f-i*3.f,.65f,15.f-i*2.f});
+  for(int i=0;i<12;++i){float a=2*pi*i/12,x=6.6f*std::cos(a),z=4+5.4f*std::sin(a);
+   add(*w,cylinder,stone,{x,3.6f,z},{.88f,5.8f,.88f});
+   add(*w,cube,rock,{x,6.6f,z},{1.45f,.45f,1.45f});
+   add(*w,cube,stone,{x,6.95f,z},{3.6f,.45f,1.5f},{0,-a+pi*.5f,0});
+  }
+  add(*w,sphere,metal,{0,3.7f,4},{4,4,4});add(*w,cylinder,metal,{0,1.6f,4},{5,.7f,5});
+  for(int i=0;i<p.objects;++i){float x=random(-50,50),z=random(-50,50),size=random(.35f,1.5f);if(std::abs(x)<10&&std::abs(z)<18)continue;
+   add(*w,sphere,rock,{x,terrain(x,z)+size*.12f,z},{size*1.6f,size*.72f,size},{random(0,1),random(0,6),0});}
+  for(int i=0;i<4;++i){float a=i*pi/2,x=5*std::cos(a),z=4+5*std::sin(a);add(*w,cylinder,rock,{x,2.2f,z},{.18f,3.5f,.18f});add(*w,sphere,amber,{x,4,z},{.65f,.65f,.65f});}
+  camera(*w,{24,12,-32},{0,3,4});return w;
+ }
+ std::unique_ptr<World> orbital(){
+  auto w=std::make_unique<World>();w->name="Helios Array";
+  environment(*w,{.07f,.095f,.15f,1},{.18f,.22f,.3f,1},{.68f,.83f,1,1},{.62f,.6f,0});w->scene.environment.fog_near=85;w->scene.environment.fog_far=200;
+  add(*w,cube,ground,{0,-.6f,0},{115,1,115});
+  // Central antenna ring, segmented habitat modules, towers, trusses and solar collectors.
+  add(*w,cylinder,metal,{0,1.3f,0},{24,2.5f,24});
+  add(*w,cylinder,panel,{0,4.5f,0},{15,4,15});
+  add(*w,sphere,metal,{0,6,0},{18,8,18});
+  for(int j=0;j<48;++j){float a=j*2*pi/48,x=12.8f*std::cos(a),z=12.8f*std::sin(a);
+   add(*w,cube,j%4==0?teal:panel,{x,2.6f,z},{1.4f,.46f,1.15f},{0,-a,0});}
+  for(int j=0;j<6;++j){
+   float a=j*pi/3,x=27*std::cos(a),z=27*std::sin(a);
+   add(*w,cylinder,metal,{x,4,z},{2.6f,8,2.6f});
+   add(*w,cube,panel,{x,8.2f,z},{10,.65f,5.6f},{0,a,0});
+   add(*w,cube,glass,{x,8.6f,z},{9.6f,.15f,5.2f},{0,a,0});
+   for(int k=0;k<7;++k){float off=k-3.f;add(*w,cube,metal,{x+off*1.3f*std::cos(a),8.75f,z-off*1.3f*std::sin(a)},{.08f,.14f,5.5f},{0,a,0});}
+   add(*w,cylinder,metal,{x,11.5f,z},{1.4f,6,1.4f});
+   auto orb=add(*w,sphere,amber,{x,14.8f,z},{1.15f,1.15f,1.15f});w->animated.push_back(orb);w->animation_origin.push_back({x,14.8f,z});
+   hg::CreatePointLight(w->scene,hg::TranslationMat4(V{x,7,z}),16.f,{.04f,.4f,1,1},3.f,{.2f,.4f,1,1},.6f);
+  }
+  rng.seed(0x501A2u);
+  for(int j=0;j<p.objects;++j){float x=random(-52,52),z=random(-52,52);if(x*x+z*z<230)continue;float h=random(.65f,4.f);
+   add(*w,cube,panel,{x,h*.5f,z},{random(1,3),h,random(1,4)});add(*w,cube,metal,{x,h,z},{2,.12f,1.8f});add(*w,cube,j%3==0?amber:teal,{x,h*.75f,z-1.f},{.5f,.16f,.12f});
+  }
+  for(int i=-48;i<=48;i+=8){add(*w,cube,metal,{float(i),.025f,0},{.075f,.06f,105});add(*w,cube,metal,{0,.025f,float(i)},{105,.06f,.075f});}
+  camera(*w,{42,20,-47},{0,5,0});return w;
+ }
+};
+void animate(World& w,int stage,double t){
+ const float a=float(t)*2*pi;
+ if(stage==0){V p{23*std::cos(a*.72f),9.5f+2.3f*std::sin(a),-30.f+24.f*float(t)};w.camera.SetWorld(hg::Mat4LookAt(p,{0,3.1f,4}));}
+ else {V p{47*std::cos(a),15+8*std::sin(a*.5f),47*std::sin(a)};w.camera.SetWorld(hg::Mat4LookAt(p,{0,4.5f,0}));}
+ for(size_t i=0;i<w.animated.size();i++){auto p=w.animation_origin[i];p.y+=.8f*std::sin(a*2+float(i));w.animated[i].GetTransform().SetPos(p);}
+}
+std::string adapter_label(){const auto* caps=bgfx::getCaps();std::ostringstream s;s<<"PCI vendor 0x"<<std::hex<<caps->vendorId<<" / device 0x"<<caps->deviceId;return s.str();}
+}
+void gpu_tests(const Options& opt,Result& result){
+ const auto type=renderer_type(opt.api);const auto ap=opt.assets/opt.api;
+ if(!std::filesystem::exists(ap/"core/shader/pbr.hps"))throw std::runtime_error("Missing compiled engine assets for "+opt.api);
+ hg::InputInit();hg::WindowSystemInit();
+ auto *win=hg::RenderInit("City Evolution Benchmark 0.2",opt.width,opt.height,type,opt.vsync?BGFX_RESET_VSYNC:BGFX_RESET_NONE,bgfx::TextureFormat::Count,BGFX_DEBUG_TEXT);
+ if(!win){hg::WindowSystemShutdown();throw std::runtime_error("Renderer initialization failed");}
+ struct Shutdown{hg::Window* win;~Shutdown(){hg::RenderShutdown();hg::DestroyWindow(win);hg::WindowSystemShutdown();}} cleanup{win};
+ if(bgfx::getRendererType()!=type)throw std::runtime_error(std::string("Renderer fallback refused: actual ")+bgfx::getRendererName(bgfx::getRendererType()));
+ result.actual_api=bgfx::getRendererName(bgfx::getRendererType());result.adapter=adapter_label();
+ const auto* caps=bgfx::getCaps();if(caps->vendorId==0x1414||caps->vendorId==0x10005||caps->vendorId==0||caps->deviceId==0)result.diagnostic=true;
+ std::cout<<"Actual API: "<<result.actual_api<<" | "<<result.adapter<<"\n";
+ if(!hg::AddAssetsFolder(ap.string().c_str()))throw std::runtime_error("Could not mount shader assets");
+ const auto preset=get_preset(opt.preset);
+ hg::PipelineResources resources;
+ auto pipeline=hg::CreateForwardPipeline(preset.shadow);
+ struct PipelineCleanup{hg::ForwardPipeline& p;~PipelineCleanup(){hg::DestroyForwardPipeline(p);}} pipe_cleanup{pipeline};
+ SceneFactory factory(resources,preset);
+ auto w0=factory.alpine(),w1=factory.orbital();
+ int w,h;if(!hg::GetWindowClientSize(win,w,h)||w!=opt.width||h!=opt.height)throw std::runtime_error("Incorrect drawable size");
+ const double warmup=opt.smoke?0.15:5.,duration=opt.smoke?.7:25.;
+ for(int stage=0;stage<2;++stage){
+  World& world=stage?*w1:*w0;SceneResult sr;sr.name=world.name;
+  auto start=Clock::now(),last=start;double elapsed=0,avg_ms=0,last_ms=0;std::vector<double> history;
+  while(elapsed<warmup+duration){
+   if(!hg::IsWindowOpen(win)||hg::ReadKeyboard().key[hg::K_Escape])throw std::runtime_error("Benchmark cancelled");
+   int aw,ah;if(!hg::GetWindowClientSize(win,aw,ah)||aw!=w||ah!=h)throw std::runtime_error("Window resized; run invalidated");
+   const bool measure=elapsed>=warmup;double pct=measure?std::min(1.,(elapsed-warmup)/duration):0.;
+   animate(world,stage,pct);world.scene.Update(hg::time_from_sec_d(std::min(.1,last_ms/1000.)));
+   bgfx::ViewId view=0;hg::SceneForwardPipelinePassViewId views{};
+   hg::SubmitSceneToPipeline(view,world.scene,hg::Rect<int>(0,0,w,h),true,pipeline,resources,views);
+   bgfx::dbgTextClear();
+   bgfx::dbgTextPrintf(2,1,0x0f,"CE BENCHMARK 0.2 | %s | %s | %s",result.actual_api.c_str(),world.name.c_str(),opt.preset.c_str());
+   bgfx::dbgTextPrintf(2,2,0x0b,"FPS %.1f  FRAME %.2f ms  %s %3.0f%%",avg_ms>0?1000/avg_ms:0,last_ms,measure?"TEST":"WARMUP",pct*100);
+   std::string bars;for(double x:history)bars+=x>33.33?'#':x>16.67?'o':x>8.33?'+':'.';
+   bgfx::dbgTextPrintf(2,3,0x0e,"FRAME PACING %s",bars.c_str());
+   bgfx::frame();hg::UpdateWindow(win);
+   auto now=Clock::now();last_ms=std::chrono::duration<double,std::milli>(now-last).count();last=now;elapsed=std::chrono::duration<double>(now-start).count();avg_ms=avg_ms?avg_ms*.9+last_ms*.1:last_ms;
+   if(history.size()==48)history.erase(history.begin());history.push_back(last_ms);
+   if(measure){sr.frames.push_back(last_ms);const auto* s=bgfx::getStats();if(s){sr.draws=std::max(sr.draws,uint64_t(s->numDraw));if(s->gpuTimerFreq>0&&s->gpuTimeEnd>s->gpuTimeBegin){double gm=1000.0*(s->gpuTimeEnd-s->gpuTimeBegin)/s->gpuTimerFreq;if(std::isfinite(gm)&&gm>0)sr.gpu.push_back(gm);}}}
+  }
+  if(sr.frames.empty())throw std::runtime_error("No measured frames");
+  auto ss=stats(sr.frames);std::cout<<sr.name<<": "<<ss.fps<<" FPS, 1% low "<<ss.low1<<" FPS\n";
+  result.scenes.push_back(std::move(sr));
+ }
+}
+}

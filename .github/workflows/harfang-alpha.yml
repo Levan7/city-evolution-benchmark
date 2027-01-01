@@ -1,0 +1,102 @@
+name: HARFANG benchmark alpha — Windows
+on:
+  push:
+    branches: [v0.2-harfang]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned official HARFANG SDK and asset compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = 'https://github.com/harfang3d/harfang3d/releases/download/v3.2.7'
+          New-Item -ItemType Directory -Force deps | Out-Null
+          curl.exe -fL --retry 2 "$release/cppsdk-win-x64-3.2.7.zip" -o deps/sdk.zip
+          if ($LASTEXITCODE -ne 0) { throw 'SDK download failed' }
+          curl.exe -fL --retry 2 "$release/assetc-win-x64-3.2.7.zip" -o deps/assetc.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Asset compiler download failed' }
+          Expand-Archive deps/sdk.zip deps/sdk -Force
+          Expand-Archive deps/assetc.zip deps/assetc -Force
+          $config = Get-ChildItem deps/sdk -Recurse -Filter harfangConfig.cmake | Select-Object -First 1
+          if (!$config) { throw 'HARFANG package configuration missing' }
+          # The package may be nested below cppsdk/cmake.
+          $sdk = $config.Directory.Parent.FullName
+          $assetc = Get-ChildItem deps/assetc -Recurse -Filter assetc.exe | Select-Object -First 1
+          if (!$assetc) { throw 'Asset compiler missing' }
+          "HGSDK=$sdk" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "HGC=$($assetc.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Get-FileHash deps/sdk.zip,deps/assetc.zip -Algorithm SHA256
+      - name: Compile native executable and Windows launcher
+        shell: pwsh
+        run: |
+          cmake -S next -B next-build -A x64 "-DHG_CPPSDK_PATH=$env:HGSDK"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build next-build --config Release --parallel 3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dll = Get-ChildItem "$env:HGSDK/bin/Release" -Filter *.dll -ErrorAction SilentlyContinue
+          if ($dll) { $dll | Copy-Item -Destination next-build/Release }
+          ctest --test-dir next-build -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $apis = & next-build/Release/CEBenchmark.exe --list-apis
+          if ($LASTEXITCODE -ne 0 -or "$apis" -notmatch 'dx11 dx12 gl vulkan') { throw 'Renderer list incorrect' }
+      - name: Get pinned engine core shader resources
+        shell: pwsh
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/harfang3d/tutorials-hg2.git deps/core-source
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C deps/core-source sparse-checkout init --cone
+          git -C deps/core-source sparse-checkout set resources/core
+          git -C deps/core-source checkout d4b4e654d5bd0cf3650d4936dfb08967b846fac2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path deps/core-source/resources/core/shader/pbr.hps)) { throw 'Core PBR resources missing' }
+      - name: Compile assets for every modern native renderer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = (Resolve-Path deps/core-source/resources).Path
+          New-Item -ItemType Directory -Force next-build/Release/assets | Out-Null
+          $dest = (Resolve-Path next-build/Release/assets).Path
+          $targets = @{dx11='DX11';dx12='DX12';gl='GL';vulkan='VK'}
+          foreach ($key in @('dx11','dx12','gl','vulkan')) {
+            $out = Join-Path $dest $key
+            & $env:HGC $src $out -api $targets[$key] -job 3
+            if ($LASTEXITCODE -ne 0) { throw "Asset compilation failed: $key" }
+            if (!(Test-Path "$out/core/shader/pbr.hps")) { throw "Missing PBR pipeline: $key" }
+            $binaries = @(Get-ChildItem "$out/core/shader" -Recurse -File | Where-Object { $_.Name -match 'pbr.*(bin|vs|fs)' })
+            if ($binaries.Count -lt 2) { throw "Missing compiled shader variants: $key" }
+            Write-Host "$key compiled shader assets: $($binaries.Count)"
+          }
+      - name: Package Windows prototype and attribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = 'next-package'
+          New-Item -ItemType Directory -Force $dir,"$dir/licenses" | Out-Null
+          Copy-Item next-build/Release/CEBenchmark.exe,next-build/Release/CEBenchmark-Launcher.exe,next/README.md $dir
+          Get-ChildItem next-build/Release -Filter *.dll | Copy-Item -Destination $dir
+          Copy-Item next-build/Release/assets $dir -Recurse
+          # Supply upstream license/source references alongside the runtime.
+          $src = 'https://raw.githubusercontent.com/harfang3d/harfang3d/v3.2.7'
+          foreach($file in @('LICENSE','LICENSE.GPL3','LICENSE-3RD-PARTIES')){
+            curl.exe -fL --retry 2 "$src/$file" -o "$dir/licenses/HARFANG-$file.txt"
+            if ($LASTEXITCODE -ne 0) { throw "License download failed: $file" }
+          }
+          @'
+          HARFANG 3D 3.2.7: https://github.com/harfang3d/harfang3d/tree/v3.2.7
+          Engine SDK: https://github.com/harfang3d/harfang3d/releases/tag/v3.2.7
+          Engine core resources: https://github.com/harfang3d/tutorials-hg2/tree/d4b4e654d5bd0cf3650d4936dfb08967b846fac2/resources/core
+          Application corresponding source: https://github.com/Levan7/city-evolution-benchmark/tree/v0.2-harfang/next
+          '@ | Out-File -Encoding utf8 "$dir/licenses/SOURCE.txt"
+          Compress-Archive -Path "$dir/*" -DestinationPath CityEvolution-Benchmark-0.2-Harfang-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CityEvolution-Benchmark-0.2-Harfang-Windows-x64
+          path: CityEvolution-Benchmark-0.2-Harfang-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30
