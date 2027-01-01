@@ -38,14 +38,19 @@ jobs:
       - name: Install native SDL2 windowing library for Direct3D 9
         shell: pwsh
         run: |
-          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install sdl2:x64-windows
+          curl.exe -fL --retry 2 https://www.libsdl.org/release/SDL2-devel-2.30.12-VC.zip -o deps/sdl2.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive deps/sdl2.zip deps/sdl2 -Force
+          $sdl = (Resolve-Path deps/sdl2/SDL2-2.30.12).Path
+          if (!(Test-Path "$sdl/lib/x64/SDL2.dll") -or !(Test-Path "$sdl/include/SDL.h")) { throw 'SDL2 SDK layout unexpected' }
+          "SDLSDK=$sdl" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Get-FileHash deps/sdl2.zip -Algorithm SHA256
       - name: Reconstruct original city models for the native legacy suite
         run: python tools/unpack-models.py
       - name: Compile native executable and Windows launcher
         shell: pwsh
         run: |
-          cmake -S next -B next-build -A x64 "-DHG_CPPSDK_PATH=$env:HGSDK" "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
+          cmake -S next -B next-build -A x64 "-DHG_CPPSDK_PATH=$env:HGSDK" "-DSDL2_SDK_PATH=$env:SDLSDK"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build next-build --config Release --parallel 3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -139,7 +144,7 @@ jobs:
           Get-ChildItem next-build/Release -Filter *.dll | Copy-Item -Destination $dir
           Copy-Item next-build/Release/assets,next-build/Release/diagnostics $dir -Recurse
           Copy-Item COPYING*.txt,assets/credits.txt $dir/licenses
-          Copy-Item "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/share/sdl2/copyright" "$dir/licenses/SDL2.txt" -ErrorAction SilentlyContinue
+          Copy-Item "$env:SDLSDK/LICENSE.txt" "$dir/licenses/SDL2.txt"
           # Supply upstream license/source references alongside the runtime.
           $src = 'https://raw.githubusercontent.com/harfang3d/harfang3d/v3.2.7'
           foreach($file in @('LICENSE','LICENSE.GPL3','LICENSE-3RD-PARTIES')){

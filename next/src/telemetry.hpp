@@ -24,6 +24,13 @@
 #include <pdhmsg.h>
 #include <dxgi1_4.h>
 #include <cwchar>
+// Win32 legacy macros collide with HARFANG ForwardPipelineFog fields.
+#ifdef near
+#undef near
+#endif
+#ifdef far
+#undef far
+#endif
 #endif
 namespace ce {
 using TeleClock=std::chrono::steady_clock;

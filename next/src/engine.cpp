@@ -135,7 +135,7 @@ struct SceneFactory{
    add(*w,cylinder,bark,{x,y+1.25f*s,z},{.26f*s,2.5f*s,.26f*s});
   }
   // Mossy stone causeway, broken masonry and scattered slender ground vegetation.
-  for(int i=0;i<36;++i){float z=-31.f+i*.98f,x=1.8f*std::sin(z*.16f);float h=terrain(x,z);add(*w,cube,stone,{x,h+.08f,z},{2.7f,.15f,.83f},{0,.07f*std::sin(i),0});
+  for(int i=0;i<36;++i){float z=-31.f+i*.98f,x=1.8f*std::sin(z*.16f);float h=terrain(x,z);add(*w,cube,stone,{x,h+.08f,z},{2.7f,.15f,.83f},{0,.07f*std::sin(float(i)),0});
    if(i%5==0){float xx=x+(i%2?-2.5f:2.5f);add(*w,cube,rock,{xx,terrain(xx,z)+.45f,z},{.6f,.9f,.7f},{.07f,.17f*float(i),0});}}
   for(int i=0;i<p.objects*2;++i){float x=random(-30,30),z=random(-48,32);if(std::abs(x)<3.5f||std::abs(z-4)<10&&std::abs(x)<12)continue;float h=terrain(x,z),rh=random(.25f,.65f);add(*w,cone,pineB,{x,h+rh*.5f,z},{.26f,rh,.26f},{.22f,random(0,6),.15f});}
   // An original ruined observatory, terraced blocks, pillars, rings and illuminated beacons.
