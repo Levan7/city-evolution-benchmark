@@ -1,0 +1,71 @@
+name: Publish 0.6.1 tested Windows build
+on:
+  push:
+    branches: [publish-v0.6.1]
+    paths: [.github/workflows/publish-v0.6.1.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: publish-v0.6.1
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TESTED_SHA: b6aeaad9f2992e9ebb18d7b4328d6904e02195f1
+      BUILD_RUN: '53285812529'
+      ARTIFACT_ID: '18460573053'
+      ARTIFACT_NAME: CityEvolution-Benchmark-0.6.1-Cinematic-Windows-x64
+      TAG: v0.6.1
+    steps:
+      - name: Verify exact tested artifact and download
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$REPO/actions/runs/$BUILD_RUN" --jq .head_sha)" = "$TESTED_SHA"
+          test "$(gh api "repos/$REPO/actions/artifacts/$ARTIFACT_ID" --jq .workflow_run.head_sha)" = "$TESTED_SHA"
+          test "$(gh api "repos/$REPO/actions/artifacts/$ARTIFACT_ID" --jq .name)" = "$ARTIFACT_NAME"
+          test "$(gh api "repos/$REPO/actions/artifacts/$ARTIFACT_ID" --jq .expired)" = false
+          gh run download "$BUILD_RUN" -R "$REPO" -n "$ARTIFACT_NAME" -D dist
+          test -s "dist/$ARTIFACT_NAME.zip"
+          unzip -t "dist/$ARTIFACT_NAME.zip"
+          (cd dist && sha256sum "$ARTIFACT_NAME.zip" > "$ARTIFACT_NAME.zip.sha256")
+      - name: Publish prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          if gh api "repos/$REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag already exists; refusing to overwrite."
+            exit 1
+          fi
+          cat > /tmp/notes.md <<'EOF'
+          ## Rendering & Results Update — 0.6.1
+
+          Windows-first cinematic benchmark with eight native application graphics APIs: Direct3D 7, 8, 9, 10, 11, 12, OpenGL and Vulkan.
+
+          ### Changes
+          - Fixed the SM4/SM5 vertex-to-pixel interface that caused incorrect colors and missing material detail in Direct3D 10 and 11.
+          - Added native repeating material textures to the experimental Direct3D 7 and 8 renderers.
+          - Improved stone, foliage, bark and snow shading in Direct3D 9–11.
+          - Added animated falling snow to the custom Direct3D 7–11 winter workloads.
+          - Replaced the basic result message box with a dedicated score window, including scores, performance data, telemetry, copy results and detailed reports.
+          - Added WARP material-color/rendering regression checks and a native score-window test.
+
+          ### Download and run
+          Extract the complete Windows ZIP into a new folder, then run CEBenchmark-Launcher.exe. Both the 64-bit coordinator and 32-bit legacy executable are included. No graphics API translation runtime is bundled.
+
+          ### Validation and limitations
+          Windows x64/x86 compilation, native shader and WARP pixel tests, score-window test and OpenGL software-rendering validation passed. The developer confirmed the updated build works on their GTX 1050 Ti system. Individual hardware/API configurations still require testing. Experimental legacy and modern API profiles may use different rendering effects; compare the same API, version, preset and resolution across Windows and Wine.
+
+          Scores from 0.6 and 0.6.1 should not be compared directly because the rendering workloads changed.
+
+          [Source](https://github.com/Levan7/city-evolution-benchmark/tree/b6aeaad9f2992e9ebb18d7b4328d6904e02195f1) · [Tested build and validation](https://github.com/Levan7/city-evolution-benchmark/actions/runs/53285812529)
+          EOF
+          gh release create "$TAG" "dist/$ARTIFACT_NAME.zip" "dist/$ARTIFACT_NAME.zip.sha256" -R "$REPO" --target "$TESTED_SHA" --title "City Evolution Benchmark 0.6.1 — Rendering & Results Update" --notes-file /tmp/notes.md --prerelease
