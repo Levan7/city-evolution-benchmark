@@ -1,8 +1,12 @@
-# City Evolution Benchmark — 0.4 Alpha
+# City Evolution Benchmark — 0.5 Cinematic Hybrid Alpha
 
-**Current Windows source and build:** [0.4 documentation](next/README.md) · [Windows builds](https://github.com/Levan7/city-evolution-benchmark/actions/workflows/harfang-alpha.yml)
+Development branch: [cinematic suite documentation](cinematic/README.md) · [Windows CI builds](https://github.com/Levan7/city-evolution-benchmark/actions/workflows/cinematic-hybrid.yml)
 
-The current implementation is in `next/`: native DX9, DX10, DX11, DX12, OpenGL and Vulkan with CPU testing, selectable quality/resolution/display, telemetry, score window and reports. The original native city engine in `src/` powers DX9/DX10. The sections below document the original 0.1 prototype for historical reference; use the current Windows workflow above.
+Godot 4.8 provides native Direct3D 12, Vulkan and OpenGL; the native custom engine
+provides Direct3D 9, 10 and 11. All use shared original City Evolution scene geometry
+and camera paths across three cinematic environments and three presets. The renderer
+profiles remain different; compare identical API/profile/build settings across Windows
+and Wine. This is not a verified hardware release. Main retains the previous build.
 
 ---
 

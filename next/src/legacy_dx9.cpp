@@ -5,23 +5,25 @@
 #include "../../src/sdl.hpp"
 namespace ce {
 void dx9_tests(const ce::Options& opt,Result& result){
- // Existing native D3D9 HAL backend; its legacy city workload is separate from the modern HARFANG workload.
+ // Native D3D hardware devices; geometry and camera shared with the Godot suite.
  ::Options old;old.api=opt.api;old.profile=opt.preset=="low"?"low":"standard";old.width=opt.width;old.height=opt.height;old.fullscreen=opt.fullscreen;old.vsync=opt.vsync;
- result.engine=opt.api=="dx9"?"Legacy city / SM3 advanced lighting":"Legacy city / SM4 HDR and geometry amplification";result.actual_api=opt.api=="dx9"?"Direct3D 9 (HAL / SM3)":"Direct3D 10 (hardware / SM4)";
+ result.engine=opt.api=="dx9"?"CE Native / SM3":opt.api=="dx10"?"CE Native / SM4 HDR":"CE Native / SM5";result.actual_api=opt.api=="dx9"?"Direct3D 9 (HAL / SM3)":opt.api=="dx10"?"Direct3D 10 (hardware / SM4)":"Direct3D 11 (hardware / SM5)";
  std::cout<<"Initializing native "<<opt.api<<" legacy workload"<<std::endl;
- auto world=make_world(opt.assets/"models.cebm",opt.preset=="low",opt.preset=="high");
+ int quality=opt.preset=="low"?0:opt.preset=="medium"?1:2;
  SDL_SetMainReady();if(SDL_Init(SDL_INIT_VIDEO)!=0)throw std::runtime_error(SDL_GetError());
  struct Quit{~Quit(){SDL_Quit();}} quit;
- SDL_Window* raw=SDL_CreateWindow(opt.api=="dx9"?"City Evolution Benchmark — Direct3D 9":"City Evolution Benchmark — Direct3D 10",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,opt.width,opt.height,SDL_WINDOW_SHOWN|(opt.fullscreen?SDL_WINDOW_FULLSCREEN:0));
+ SDL_Window* raw=SDL_CreateWindow(result.actual_api.c_str(),SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,opt.width,opt.height,SDL_WINDOW_SHOWN|(opt.fullscreen?SDL_WINDOW_FULLSCREEN:0));
  if(!raw)throw std::runtime_error(SDL_GetError());std::unique_ptr<SDL_Window,decltype(&SDL_DestroyWindow)> window(raw,SDL_DestroyWindow);
  int w=0,h=0;SDL_GetWindowSize(raw,&w,&h);if(w!=opt.width||h!=opt.height)throw std::runtime_error("Selected fullscreen resolution is unavailable");
+ for(int stage=0;stage<3;++stage){
+ heartbeat(opt,std::string("Loading ")+cinematic_titles[stage]);
+ auto world=make_cinematic_world(opt.assets/"models.cebm",stage,quality);
  auto renderer=make_dx(raw,old,world);result.adapter=renderer->info.adapter+" / "+renderer->info.driver;
  unsigned vendor=renderer->info.vendor,device=renderer->info.device;if(vendor==0x1414||vendor==0||device==0)result.diagnostic=true;
  write_results(opt,result);std::cout<<result.actual_api<<" | "<<result.adapter<<" | "<<world.vertices.size()<<" vertices | "<<world.draws.size()<<" draws"<<std::endl;
- for(int stage=0;stage<3;++stage){
-  SceneResult sr;sr.name=scenes[stage];sr.draws=world.draws.size();
+  SceneResult sr;sr.name=cinematic_titles[stage];sr.draws=world.draws.size();
   TelemetryMonitor monitor(vendor,device,true);double start_measure=-1;
-  const double warmup=opt.smoke?.15:5.,duration=opt.smoke?.65:25.;
+  const double warmup=opt.smoke?.4:5.,duration=opt.smoke?1.2:25.;
   auto start=Clock::now(),last=start;double elapsed=0,ms=0,avg=0,overlay_at=-1,heartbeat_at=-2;std::string pacing;
   while(elapsed<warmup+duration){
    SDL_Event e;while(SDL_PollEvent(&e))if(e.type==SDL_QUIT)throw std::runtime_error("Benchmark cancelled");
@@ -33,8 +35,8 @@ void dx9_tests(const ce::Options& opt,Result& result){
    if(elapsed-overlay_at>=.25){auto t=monitor.current();auto av=monitor.averages(start_measure);std::ostringstream o;o<<result.actual_api<<" | "<<sr.name<<" | "<<opt.preset<<(measured?" | TEST ":" | WARMUP ")<<int(progress*100)<<"%\n";
     o<<"FPS "<<metric(avg>0?1000/avg:-1)<<"    "<<metric(ms)<<" ms    "<<pacing<<"\n";
     o<<"CPU "<<metric(t.cpu)<<"%   GPU "<<metric(t.gpu)<<"%   Process CPU "<<metric(t.process_cpu)<<"%\n";
-    o<<"RAM "<<metric(t.ram,0)<<" / "<<metric(t.ram_total,0)<<" MiB   VRAM "<<metric(t.vram,0)<<" / "<<metric(t.vram_total,0)<<" MiB\nAVG CPU "<<metric(av.cpu)<<"%  GPU "<<metric(av.gpu)<<"% ("<<monitor.source()<<")";renderer->set_overlay(o.str());overlay_at=elapsed;}
-   auto frame=camera_frame(stage,progress,float(w)/h,opt.preset=="low");frame.data[30]=opt.preset=="low"?0.f:opt.preset=="medium"?1.f:2.f;renderer->render(frame);
+    o<<"RAM "<<metric(t.ram,0)<<" / "<<metric(t.ram_total,0)<<" MiB   VRAM "<<metric(t.vram,0)<<" / "<<metric(t.vram_total,0)<<" MiB\nAVG CPU "<<metric(av.cpu)<<"%  GPU "<<metric(av.gpu)<<"% ("<<monitor.source()<<")";renderer->set_overlay(o.str());if(opt.api=="dx11"){SDL_SetWindowTitle(raw,(result.actual_api+" | "+sr.name+" | "+metric(avg>0?1000/avg:-1)+" FPS").c_str());}overlay_at=elapsed;}
+   auto frame=cinematic_frame(stage,measured?progress:std::clamp(elapsed/warmup,0.,1.),float(w)/h,quality);frame.data[30]=opt.preset=="low"?0.f:opt.preset=="medium"?1.f:2.f;renderer->render(frame);
    auto now=Clock::now();ms=std::chrono::duration<double,std::milli>(now-last).count();last=now;elapsed=std::chrono::duration<double>(now-start).count();avg=avg?avg*.9+.1*ms:ms;
    pacing+=ms>33.3?'#':ms>16.7?'o':ms>8.3?'+':'.';if(pacing.size()>24)pacing.erase(pacing.begin());if(measured)sr.frames.push_back(ms);
   }

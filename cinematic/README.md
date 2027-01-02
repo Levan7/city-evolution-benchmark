@@ -1,0 +1,53 @@
+# City Evolution Benchmark 0.5 — Cinematic Hybrid Alpha
+
+Original benchmark built around City Evolution's own assets and environments. This
+is a development preview, not a validated release or a recreation of any commercial benchmark.
+
+## Windows
+Extract the entire package and open CEBenchmark-Launcher.exe. Select the API,
+Low/Medium/High, resolution and display mode, then CPU+GPU, GPU only or CPU only.
+The three GPU stages use the same deterministic geometry and camera paths:
+- Winter Citadel — the original castle asset, snow-covered terrain and alpine approach.
+- Sun through the Pines — a ground-level forest fly-through and low-angle sunlight.
+- City at Dusk — dense streets and a changing sun angle, emissive house windows,
+  and animated cars.
+
+Direct3D 9/10/11 use the native hardware Direct3D interfaces and the custom
+SM3/SM4/SM5 shaders. DX10 uses an FP16 HDR render target and tone-mapped bloom;
+the over-amplified grass geometry shader is not used in the scored scenes.
+Godot 4.8 runs Direct3D 12 and Vulkan through Forward+, and OpenGL through
+Compatibility. Godot checks the actual API to reject driver fallback. Godot
+adds real directional shadows, local city lights, snow particles and preset-dependent
+Forward+ ambient occlusion/glow/volumetric fog. Compatibility cannot run the same
+Forward+ effects. Native shadow mapping and volumetric scattering are not yet
+implemented in the legacy branch. The legacy snow treatment uses material shading,
+not the Godot particle system.
+
+These are **different renderer profiles**, not identical rendering feature sets:
+compare Windows vs Wine using the same API, exact build, preset, physical GPU,
+driver and resolution. Do not compare legacy and modern scores as if they were
+the same workload. Warm-up is 5 seconds per scene, followed by 25 seconds of
+measurement. The fixed scene geometry and camera functions are shared, but draw
+batching and lighting differ. Godot batches consecutive source ranges into
+locally indexed chunks of at most 60,000 vertices. The score report uses the
+geometric mean of the stage average FPS, percentiles, 1% low, raw frame intervals,
+and available hardware telemetry. The CPU simulation tests single and multi-core
+throughput independently of the renderer.
+
+Telemetry on Windows uses WDDM/PDH or NVIDIA NVML where available; Godot child
+process CPU/RAM are sampled by the coordinator. GPU telemetry with an unverified
+unique adapter is labeled; unknown/ambiguous counters remain N/A. VSync-on and
+smoke runs have no comparable score.
+
+## Development and Linux scene validation
+Build with CMake in next/ (SDL2 VC development package needed on Windows). Godot is
+a separate official 4.8 export, not a D3D translation layer. Example standalone Linux test:
+```sh
+python tools/unpack-models.py
+g++ -std=c++17 -O2 cinematic/export.cpp src/world.cpp -o ce-scene-export
+./ce-scene-export assets/models.cebm 0 0 /tmp/winter.scene
+godot --path cinematic/godot --rendering-method gl_compatibility --rendering-driver opengl3 --resolution 1280x720 -- --world=/tmp/winter.scene --out=/tmp/winter.frames --driver=opengl3 --stage=0 --quality=0
+```
+Use `--headless` and `--validate=1` to validate geometry only (not GPU performance).
+A native Linux launcher and a common feature-equivalent comparison mode are future work.
+Hardware testing on Windows/GTX 1050 Ti and Wine is required before release.

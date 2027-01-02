@@ -48,6 +48,7 @@ class TelemetryMonitor {
  TeleClock::time_point start=TeleClock::now();std::thread worker;
  std::vector<TelemetrySample> samples;TelemetrySample latest;std::string gpu_source="Unavailable";
 #ifdef _WIN32
+ HANDLE target_process=GetCurrentProcess();
  PDH_HQUERY query=nullptr;PDH_HCOUNTER engines=nullptr,memory=nullptr;
  std::wstring adapter_luid;double dedicated_total=-1;
  // NVML is optional, dynamically loaded only from the NVIDIA driver installation.
@@ -104,13 +105,13 @@ class TelemetryMonitor {
   TelemetrySample s;s.elapsed=std::chrono::duration<double>(TeleClock::now()-start).count();
 #ifdef _WIN32
   FILETIME idle{},kernel{},user{},create{},exit{},pk{},pu{};
-  if(GetSystemTimes(&idle,&kernel,&user)&&GetProcessTimes(GetCurrentProcess(),&create,&exit,&pk,&pu)){
+  if(GetSystemTimes(&idle,&kernel,&user)&&GetProcessTimes(target_process,&create,&exit,&pk,&pu)){
    auto id=ticks(idle),total=ticks(kernel)+ticks(user),proc=ticks(pk)+ticks(pu);
    if(cpu_seeded&&total>total0&&id>=idle0&&proc>=process0){double dt=double(total-total0);s.cpu=std::clamp(100.*(1.-double(id-idle0)/dt),0.,100.);s.process_cpu=std::clamp(100.*double(proc-process0)/dt,0.,100.);}
    idle0=id;total0=total;process0=proc;cpu_seeded=true;
   }
   MEMORYSTATUSEX ms{};ms.dwLength=sizeof(ms);if(GlobalMemoryStatusEx(&ms)){s.ram_total=double(ms.ullTotalPhys)/mib;s.ram=double(ms.ullTotalPhys-ms.ullAvailPhys)/mib;}
-  PROCESS_MEMORY_COUNTERS pm{};pm.cb=sizeof(pm);if(GetProcessMemoryInfo(GetCurrentProcess(),&pm,sizeof(pm)))s.process_ram=double(pm.WorkingSetSize)/mib;
+  PROCESS_MEMORY_COUNTERS pm{};pm.cb=sizeof(pm);if(GetProcessMemoryInfo(target_process,&pm,sizeof(pm)))s.process_ram=double(pm.WorkingSetSize)/mib;
   s.vram_total=dedicated_total;
   if(query&&PdhCollectQueryData(query)==ERROR_SUCCESS){
    // Each physical engine is shared by processes. Sum process counters for that engine,
@@ -131,8 +132,13 @@ class TelemetryMonitor {
  }
  void poll(){auto s=collect();std::lock_guard<std::mutex> g(lock);latest=s;samples.push_back(s);}
 public:
- explicit TelemetryMonitor(unsigned vendor=0,unsigned device=0,bool graphics=false){
+ explicit TelemetryMonitor(unsigned vendor=0,unsigned device=0,bool graphics=false
 #ifdef _WIN32
+ ,HANDLE target=GetCurrentProcess()
+#endif
+ ){
+#ifdef _WIN32
+  target_process=target;
   init_adapter(vendor,device,graphics||vendor!=0||device!=0);
 #endif
   poll();worker=std::thread([this]{std::unique_lock<std::mutex> g(lock);while(!wake.wait_for(g,std::chrono::milliseconds(500),[this]{return closing;})){g.unlock();poll();g.lock();}});

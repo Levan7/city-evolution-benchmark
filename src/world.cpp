@@ -113,3 +113,95 @@ Stats calculate_stats(const std::vector<double>& ms){
  size_t n=std::max<size_t>(1,size_t(std::ceil(ordered.size()*.01)));double tail=0;for(size_t i=ordered.size()-n;i<ordered.size();i++)tail+=ordered[i];
  return {1000.*ms.size()/total,q(.5),q(.95),q(.99),1000.*n/tail,total/1000.,ms.size()};
 }
+
+// Original City Evolution environments. All six APIs use this same geometry and timeline.
+namespace {
+float cinematic_height(int scene,float x,float z){
+ if(scene==0){
+  float d=std::sqrt(x*x+(z-13)*(z-13));
+  return 5.6f*std::clamp((23.f-d)/13.f,0.f,1.f)+.45f*std::sin(x*.14f)*std::sin(z*.12f)*std::min(1.f,std::max(0.f,(d-10)/5));
+ }
+ if(scene==1)return .7f*std::sin(z*.11f)+1.1f*std::sin(x*.12f)*std::sin(z*.07f)+.018f*x*x/(1+.07f*std::abs(x));
+ return .06f*std::sin(x*.13f)*std::sin(z*.11f);
+}
+}
+World make_cinematic_world(const std::filesystem::path& path,int scene,int quality){
+ if(scene<0||scene>2||quality<0||quality>2)throw std::runtime_error("Invalid cinematic scenario");
+ Models models=load(path);World w;const int half=quality==0?36:quality==1?48:62;
+ auto height=[&](float x,float z){return cinematic_height(scene,x,z);};
+ auto vtx=[&](float x,float z){float y=height(x,z),t=.92f+.16f*float(h(int(x*2),int(z*2))%101)/100.f;
+  Vec n=unit({height(x-.1f,z)-height(x+.1f,z),.2f,height(x,z-.1f)-height(x,z+.1f)});
+  Vec c=scene==0?Vec{.68f,.76f,.82f}:scene==1?Vec{.25f,.34f,.17f}:Vec{.28f,.34f,.25f};
+  if(scene==0&&std::abs(x)<1.75f&&z<6)c={.35f,.32f,.30f};
+  if(scene==1&&std::abs(x-2.f*std::sin(z*.10f))<1.5f)c={.34f,.27f,.17f};
+  return Vertex{{x,y,z},n,c.x*t,c.y*t,c.z*t,.94f};};
+ for(int z=-half;z<half;z+=4)for(int x=-half;x<half;x+=4){uint32_t start=uint32_t(w.indices.size());
+  for(int j=z;j<std::min(z+4,half);++j)for(int i=x;i<std::min(x+4,half);++i)
+   quad(w,vtx(float(i),float(j)),vtx(float(i+1),float(j)),vtx(float(i+1),float(j+1)),vtx(float(i),float(j+1)));
+  draw(w,start);
+ }
+ auto put=[&](unsigned id,unsigned variant,float x,float z,float scale,float angle=0.f,float lift=.025f){model(w,models,id,variant,x,z,height(x,z)+lift,scale,angle);};
+ if(scene==0){
+  // Large original castle perched on a broad snow-covered summit, village below.
+  put(114,0,0,13,12,0);
+  for(int side:{-1,1})for(int k=0;k<5;k++)put(64+(k%3),0,float(side)*(4.f+float(k%2)*2),-18.f+float(k)*3.4f,2.5f,side==1?pi:0);
+ }
+ if(scene<2){
+  // Fixed placement lattice: higher presets extend the world and increase canopy density.
+  int step=quality==0?4:quality==1?3:2;
+  for(int z=-half+2;z<half-2;z+=step)for(int x=-half+2;x<half-2;x+=step){
+   uint32_t r=h(x+scene*123,z);if(r%100> (quality==2?84:72))continue;
+   float xf=x+float(r%31)/31.f*1.2f,zf=z+float((r>>8)%31)/31.f*1.2f;
+   if(scene==0&&(std::abs(xf)<11&&std::abs(zf-13)<13||std::abs(xf)<10&&zf<6&&zf> -24))continue;
+   if(scene==1&&std::abs(xf-2.f*std::sin(zf*.10f))<3.4f)continue;
+   put(43+r%3,0,xf,zf,3.6f+float(r%43)*.071f,float(r%360)*pi/180.f);
+  }
+ }else{
+  const unsigned buildings[]={64,65,66,67,68,69,101,102,103,104,106,108,113,75};
+  // Boulevard, cross streets and packed original buildings. Roads are original game models.
+  for(int z=-half+1;z<half-1;z+=2)for(int x=-half+1;x<half-1;x+=2){
+   uint32_t r=h(x,z);bool roadX=std::abs(x)<3||std::abs(x%12)<=1,roadZ=std::abs(z%12)<=1;
+   if(roadX||roadZ){put(11,roadX&&roadZ?15:roadX?10:5,float(x),float(z),2.f,0,.04f);
+    if(r%6==0)put(300,0,float(x),float(z),2.f,roadX?pi*.5f:0,.065f);
+   }else if(r%7==0){put(43+r%3,0,float(x),float(z),2.5f);}
+   else if((x%4==1||x%4==-3)&&(z%4==1||z%4==-3)){
+    put(buildings[r%(sizeof(buildings)/sizeof(*buildings))],0,float(x),float(z),3.2f+float(r%13)*.025f,float(r%4)*pi*.5f);
+   }
+  }
+ }
+ if(w.indices.empty()||w.vertices.empty())throw std::runtime_error("Empty cinematic world");
+ return w;
+}
+CinematicCamera cinematic_camera(int scene,double progress){
+ float p=float(std::clamp(progress,0.,1.)),a=pi*p;
+ CinematicCamera c{};
+ if(scene==0){c.eye={-13.f+25.f*p,4.5f+7.5f*std::sin(a*.84f),-25.f+32.f*p};c.target={0,9.0f,13};c.sun=unit({-.62f,.53f,-.44f});c.sky={.34f,.47f,.62f};c.day=.85f;c.night=.18f;c.snow=1;c.fog=.012f;}
+ else if(scene==1){c.eye={2.f*std::sin((-25.f+48.f*p)*.10f),2.2f+.5f*std::sin(a),-25.f+48.f*p};c.target={c.eye.x+1.3f,c.eye.y+.6f,c.eye.z+9.f};c.sun=unit({-.78f,.34f,.42f});c.sky={.42f,.54f,.62f};c.day=1.15f;c.fog=.018f;}
+ else {c.eye={0.8f+1.5f*std::sin(a),4.2f+3.5f*std::sin(a),-29.f+53.f*p};c.target={-1.5f,2.9f,c.eye.z+11.f};c.sun=unit({-1.f,.70f-.67f*p,-.35f});c.sky={.45f-.34f*p,.50f-.39f*p,.66f-.42f*p};c.day=1.06f-.88f*p;c.night=std::clamp((p-.21f)*1.55f,0.f,1.f);c.fog=.008f;}
+ return c;
+}
+Frame cinematic_frame(int scene,double p,float aspect,int quality){
+ auto c=cinematic_camera(scene,p);Vec f=unit(c.target-c.eye),r=unit(cross(f,{0,1,0})),u=unit(cross(r,f));float v=1.f/std::tan(60.f*pi/360.f),near=.15f,far=180.f,A=far/(far-near),B=-near*far/(far-near);
+ Frame b;auto row=[&](int i,Vec x,float w){b.data[4*i]=x.x;b.data[4*i+1]=x.y;b.data[4*i+2]=x.z;b.data[4*i+3]=w;};
+ row(0,r*(v/aspect),-dot(r,c.eye)*(v/aspect));row(1,u*v,-dot(u,c.eye)*v);row(2,f*A,B-dot(f,c.eye)*A);row(3,f,-dot(f,c.eye));row(4,c.sun,c.day);row(5,c.sky,c.fog);row(6,c.eye,float(p)*25.f);row(7,{c.snow,c.night,float(quality)},0);return b;
+}
+// CEBSCN01 chunks use local 32-bit indices, capped at 60k vertices. No 16-bit rollover.
+void export_cinematic_world(const World&w,const std::filesystem::path& path){
+ std::ofstream f(path,std::ios::binary);if(!f)throw std::runtime_error("Cannot write cinematic geometry");
+ f.write("CEBSCN01",8);auto write=[&](const auto& x){f.write(reinterpret_cast<const char*>(&x),sizeof(x));};
+ struct Chunk{uint32_t first,end,lo,hi;};std::vector<Chunk> chunks;
+ for(auto r:w.draws){auto b=w.indices.begin()+r.first,e=b+r.count;auto mm=std::minmax_element(b,e);uint32_t lo=*mm.first,hi=*mm.second+1;
+  if(hi-lo>60000)throw std::runtime_error("Model exceeds cinematic chunk capacity");
+  if(!chunks.empty()&&hi-chunks.back().lo<=60000){chunks.back().end=r.first+r.count;chunks.back().hi=hi;}
+  else chunks.push_back({r.first,r.first+r.count,lo,hi});
+ }
+ write(uint32_t(chunks.size()));
+ for(auto c:chunks){write(c.hi-c.lo);write(c.end-c.first);
+  for(uint32_t i=c.lo;i<c.hi;++i)write(w.vertices[i].p);
+  for(uint32_t i=c.lo;i<c.hi;++i)write(w.vertices[i].n);
+  for(uint32_t i=c.lo;i<c.hi;++i){auto v=w.vertices[i];write(v.r);write(v.g);write(v.b);write(std::fmod(v.a,2.f)/2.f);}
+  for(uint32_t i=c.lo;i<c.hi;++i){write(std::floor(w.vertices[i].a/2.f));write(0.f);}
+  for(uint32_t i=c.first;i<c.end;++i)write(w.indices[i]-c.lo);
+ }
+ if(!f)throw std::runtime_error("Cinematic geometry write failed");
+}

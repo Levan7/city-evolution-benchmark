@@ -1,0 +1,15 @@
+; City Evolution Benchmark - cinematic renderer
+config_version=5
+[application]
+config/name="City Evolution Benchmark Cinematic"
+run/main_scene="res://main.tscn"
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/size/resizable=false
+window/vsync/vsync_mode=0
+[rendering]
+renderer/rendering_method="gl_compatibility"
+rendering_device/fallback_to_opengl3=false
+rendering_device/fallback_to_vulkan=false
+textures/default_filters/use_nearest_mipmap_filter=false

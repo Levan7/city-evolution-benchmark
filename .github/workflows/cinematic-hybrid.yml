@@ -1,0 +1,110 @@
+name: Cinematic Hybrid — Windows
+on:
+  push:
+    branches: [cinematic-hybrid-alpha]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download official SDL2 and Godot 4.8
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force deps | Out-Null
+          curl.exe -fL --retry 2 https://www.libsdl.org/release/SDL2-devel-2.30.12-VC.zip -o deps/sdl.zip
+          if ($LASTEXITCODE -ne 0) { throw 'SDL2 download failed' }
+          Expand-Archive deps/sdl.zip deps/sdl -Force
+          $sdl = (Resolve-Path deps/sdl/SDL2-2.30.12).Path
+          "SDLSDK=$sdl" >> $env:GITHUB_ENV
+          $base = 'https://github.com/godotengine/godot-builds/releases/download/4.8-stable'
+          curl.exe -fL --retry 3 "$base/Godot_v4.8-stable_win64.exe.zip" -o deps/godot.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Godot download failed' }
+          curl.exe -fL --retry 3 "$base/Godot_v4.8-stable_export_templates.tpz" -o deps/templates.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Templates download failed' }
+          Expand-Archive deps/godot.zip deps/godot -Force
+          Expand-Archive deps/templates.zip deps/templates -Force
+          $destination = Join-Path $env:APPDATA 'Godot/export_templates/4.8.stable'
+          New-Item -ItemType Directory -Force $destination | Out-Null
+          Copy-Item deps/templates/templates/* $destination -Recurse -Force
+          $editor = Get-ChildItem deps/godot -Recurse -Filter '*_console.exe' | Select-Object -First 1
+          if (!$editor) { throw 'Missing Godot editor' }
+          "GODOT_EXE=$($editor.FullName)" >> $env:GITHUB_ENV
+      - name: Build and test native CPU, camera and shader code
+        shell: pwsh
+        run: |
+          python tools/unpack-models.py
+          if ($LASTEXITCODE -ne 0) { throw 'Model unpack failed' }
+          cmake -S next -B hybrid-build -A x64 "-DSDL2_SDK_PATH=$env:SDLSDK"
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+          cmake --build hybrid-build --config Release --parallel 3
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          ctest --test-dir hybrid-build -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
+      - name: Validate every scene and preset, export native Godot build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & $env:GODOT_EXE --headless --path cinematic/godot --import
+          if ($LASTEXITCODE -ne 0) { throw 'Godot import failed' }
+          $geometry = Join-Path $env:RUNNER_TEMP 'cinematic.scene'
+          foreach ($stage in 0..2) {
+            foreach ($quality in 0..2) {
+              & hybrid-build/Release/ce-scene-export.exe assets/models.cebm $stage $quality $geometry
+              if ($LASTEXITCODE -ne 0) { throw 'Scene generation failed' }
+              & $env:GODOT_EXE --headless --path cinematic/godot -- --validate=1 "--world=$geometry" "--stage=$stage" "--quality=$quality" 2>&1 | Tee-Object -FilePath "validation-$stage-$quality.log"
+              if ($LASTEXITCODE -ne 0 -or !(Select-String "validation-$stage-$quality.log" -Pattern 'bounded geometry chunks') -or (Select-String "validation-$stage-$quality.log" -Pattern 'SCRIPT ERROR|^ERROR:')) { throw 'Scene import failed' }
+            }
+          }
+          $dest = Join-Path $env:GITHUB_WORKSPACE 'hybrid-build/Release/CEBenchmark-Godot.exe'
+          & $env:GODOT_EXE --headless --path cinematic/godot --export-release 'Windows x86_64' $dest
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $dest) -or !(Test-Path 'hybrid-build/Release/CEBenchmark-Godot.pck')) { throw 'Godot export failed' }
+      - name: Package Windows cinematic prototype
+        shell: pwsh
+        run: |
+          $dir = 'hybrid-package'
+          New-Item -ItemType Directory -Force $dir,"$dir/assets","$dir/licenses" | Out-Null
+          Copy-Item hybrid-build/Release/CEBenchmark.exe,hybrid-build/Release/CEBenchmark-Launcher.exe,hybrid-build/Release/CEBenchmark-Godot.exe,hybrid-build/Release/CEBenchmark-Godot.pck $dir
+          Get-ChildItem hybrid-build/Release -Filter *.dll | Copy-Item -Destination $dir
+          Get-ChildItem hybrid-build/Release -Directory | Where-Object Name -Match "D3D12|Agility" | Copy-Item -Destination $dir -Recurse
+          Copy-Item assets/models.cebm "$dir/assets"
+          Copy-Item cinematic/README.md "$dir/README.md"
+          Copy-Item COPYING*.txt,assets/credits.txt "$dir/licenses"
+          Copy-Item "$env:SDLSDK/LICENSE.txt" "$dir/licenses/SDL2.txt"
+          curl.exe -fL --retry 2 https://raw.githubusercontent.com/godotengine/godot/4.8-stable/LICENSE.txt -o "$dir/licenses/Godot.txt"
+          if ($LASTEXITCODE -ne 0) { throw 'Godot license missing' }
+          curl.exe -fL --retry 2 https://raw.githubusercontent.com/godotengine/godot/4.8-stable/COPYRIGHT.txt -o "$dir/licenses/Godot-third-party.txt"
+          if ($LASTEXITCODE -ne 0) { throw 'Godot third-party notices missing' }
+          "Source: https://github.com/Levan7/city-evolution-benchmark/tree/${{ github.sha }}" | Out-File -Encoding utf8 "$dir/licenses/SOURCE.txt"
+          Compress-Archive -Path "$dir/*" -DestinationPath CityEvolution-Benchmark-0.5-Cinematic-Windows-x64.zip
+      - name: Try all six APIs on hosted Windows (diagnostic only)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force hardware-diagnostics | Out-Null
+          $diag = (Resolve-Path hardware-diagnostics).Path
+          Push-Location hybrid-package
+          foreach ($api in @('dx9','dx10','dx11','dx12','gl','vulkan')) {
+            try {
+              $p = Start-Process .\CEBenchmark.exe -ArgumentList "--api $api --test gpu --preset low --resolution 640x360 --smoke --output `"$diag/$api.json`"" -PassThru -RedirectStandardOutput "$diag/$api.log" -RedirectStandardError "$diag/$api.err"
+              if (!$p.WaitForExit(60000)) { $p.Kill(); $p.WaitForExit(); "Timed out on hosted VM" | Out-File -Append "$diag/$api.err" }
+              else { "Exit $($p.ExitCode)" | Out-File -Append "$diag/$api.err" }
+            } catch { $_ | Out-File -Append "$diag/$api.err" }
+          }
+          Pop-Location
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CityEvolution-Benchmark-0.5-Cinematic-Windows-x64
+          path: CityEvolution-Benchmark-0.5-Cinematic-Windows-x64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cinematic-validation
+          path: |
+            validation-*.log
+            hardware-diagnostics/
+          if-no-files-found: ignore

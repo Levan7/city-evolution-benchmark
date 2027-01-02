@@ -18,6 +18,7 @@
 #include <atomic>
 #include "telemetry.hpp"
 namespace ce {
+inline constexpr const char* cinematic_titles[]={"Winter Citadel","Sun through the Pines","City at Dusk"};
 using Clock=std::chrono::steady_clock;
 struct Options {
  std::string api="dx11", preset="medium", test="all", label="Windows";
@@ -79,7 +80,7 @@ inline CpuRun cpu_run(uint64_t n,unsigned steps,unsigned workers){
  return {workers,n,steps,std::accumulate(sums.begin(),sums.end(),uint64_t(0)),std::chrono::duration<double>(Clock::now()-start).count()};
 }
 struct SceneResult {std::string name;std::vector<double> frames,gpu;uint64_t draws=0;std::vector<TelemetrySample> telemetry;std::string telemetry_source="Unavailable";};
-struct Result {std::string actual_api="not used",adapter="not used",engine="HARFANG 3D 3.2.7 / bgfx";std::vector<SceneResult> scenes;std::vector<CpuRun> cpu;bool diagnostic=false,complete=false;std::string error;};
+struct Result {std::string actual_api="not used",adapter="not used",engine="CE Cinematic Hybrid";std::vector<SceneResult> scenes;std::vector<CpuRun> cpu;bool diagnostic=false,complete=false;std::string error;};
 inline void heartbeat(const Options& o,const std::string& stage){
  auto p=o.output;p.replace_extension(".progress");if(p.has_parent_path())std::filesystem::create_directories(p.parent_path());
  std::ofstream f(p,std::ios::trunc);f<<stage<<"\n";
@@ -113,8 +114,8 @@ inline void write_results(const Options& opt,const Result& r){
  auto report=path;report.replace_extension(".html");auto csv=path;csv.replace_extension(".csv");auto telemetry=path;telemetry.replace_extension(".telemetry.csv");
  std::ofstream j(path),h(report),c(csv),t(telemetry);if(!j||!h||!c||!t)throw std::runtime_error("Cannot open results");
  j<<std::fixed<<std::setprecision(6);h<<std::fixed<<std::setprecision(2);c<<std::fixed<<std::setprecision(6);t<<"test,seconds";for(auto f:telemetry_fields)t<<','<<f.key;t<<'\n';
- j<<"{\n\"version\":\"0.4.0-alpha\",\"engine\":"<<json(r.engine)<<",\"label\":"<<json(opt.label)<<",\"requested_api\":"<<json(opt.api)<<",\"actual_api\":"<<json(r.actual_api)<<",\"adapter\":"<<json(r.adapter)<<",\"test\":"<<json(opt.test)<<",\"preset\":"<<json(opt.preset)<<",\"width\":"<<opt.width<<",\"height\":"<<opt.height<<",\"window_mode\":"<<json(opt.fullscreen?"fullscreen":"windowed")<<",\"vsync_requested\":"<<(opt.vsync?"true":"false")<<",\"diagnostic\":"<<((r.diagnostic||opt.smoke||opt.vsync)?"true":"false")<<",\"complete\":"<<(r.complete?"true":"false")<<",\"error\":"<<json(r.error)<<",\"cpu_score\":";nullable(j,cpu_score);j<<",\"cpu\":[";
- h<<"<!doctype html><html lang='en'><meta charset='utf-8'><title>CE Benchmark results</title><style>body{font:16px system-ui;background:#121a25;color:#e5edf7;margin:40px auto;max-width:1100px;padding:0 20px}h1{font-size:34px}h2{margin-top:35px;color:#7dd3fc}p{color:#aebdd0}table{width:100%;border-collapse:collapse;background:#1c2839}td,th{text-align:left;padding:12px;border-bottom:1px solid #344358}svg{background:#182332;width:100%;height:auto}a{color:#7dd3fc}.info{padding:18px;background:#1c2839;border-left:4px solid #4fc4e3}</style><h1>City Evolution Benchmark 0.4 Alpha</h1><div class='info'>"<<html(r.engine)<<"<br>"<<html(opt.label)<<" | "<<html(r.actual_api)<<" | "<<html(r.adapter)<<"<br>"<<html(opt.preset)<<" | "<<opt.width<<" × "<<opt.height<<" | "<<(opt.fullscreen?"Fullscreen":"Windowed")<<" | VSync "<<(opt.vsync?"requested":"off requested")<<"</div><p>Preliminary measurements. Compare only the same build, presets, test duration and physical GPU. Frame pacing measures submission/presentation intervals, not display scanout. Hardware telemetry samples every 500 ms; GPU load is measured via NVIDIA NVML when available, otherwise Windows WDDM PDH busiest-engine counters. See each scene for provider; a uniquely detected but renderer-unverified adapter is labeled. N/A = unsupported or ambiguous (including Wine); never zero-filled.</p>";
+ j<<"{\n\"version\":\"0.5.0-cinematic-alpha\",\"engine\":"<<json(r.engine)<<",\"label\":"<<json(opt.label)<<",\"requested_api\":"<<json(opt.api)<<",\"actual_api\":"<<json(r.actual_api)<<",\"adapter\":"<<json(r.adapter)<<",\"test\":"<<json(opt.test)<<",\"preset\":"<<json(opt.preset)<<",\"width\":"<<opt.width<<",\"height\":"<<opt.height<<",\"window_mode\":"<<json(opt.fullscreen?"fullscreen":"windowed")<<",\"vsync_requested\":"<<(opt.vsync?"true":"false")<<",\"diagnostic\":"<<((r.diagnostic||opt.smoke||opt.vsync)?"true":"false")<<",\"complete\":"<<(r.complete?"true":"false")<<",\"error\":"<<json(r.error)<<",\"cpu_score\":";nullable(j,cpu_score);j<<",\"cpu\":[";
+ h<<"<!doctype html><html lang='en'><meta charset='utf-8'><title>CE Benchmark results</title><style>body{font:16px system-ui;background:#121a25;color:#e5edf7;margin:40px auto;max-width:1100px;padding:0 20px}h1{font-size:34px}h2{margin-top:35px;color:#7dd3fc}p{color:#aebdd0}table{width:100%;border-collapse:collapse;background:#1c2839}td,th{text-align:left;padding:12px;border-bottom:1px solid #344358}svg{background:#182332;width:100%;height:auto}a{color:#7dd3fc}.info{padding:18px;background:#1c2839;border-left:4px solid #4fc4e3}</style><h1>City Evolution Benchmark 0.5 Cinematic Alpha</h1><div class='info'>"<<html(r.engine)<<"<br>"<<html(opt.label)<<" | "<<html(r.actual_api)<<" | "<<html(r.adapter)<<"<br>"<<html(opt.preset)<<" | "<<opt.width<<" × "<<opt.height<<" | "<<(opt.fullscreen?"Fullscreen":"Windowed")<<" | VSync "<<(opt.vsync?"requested":"off requested")<<"</div><p>Preliminary measurements. Compare only the same build, API, engine profile, preset, test duration and physical GPU. The shared scene geometry does not make different renderer effects equivalent. Frame pacing measures submission/presentation intervals, not display scanout. Hardware telemetry samples every 500 ms; GPU load is measured via NVIDIA NVML when available, otherwise Windows WDDM PDH busiest-engine counters. See each scene for provider; a uniquely detected but renderer-unverified adapter is labeled. N/A = unsupported or ambiguous (including Wine); never zero-filled.</p>";
  h<<"<h2>"<<(r.complete?"Completed":"Incomplete / checkpoint")<<"</h2>";
  if(!r.error.empty())h<<"<p>"<<html(r.error)<<"</p>";
  if(cpu_score>=0)h<<"<h2>CPU score: "<<cpu_score<<"</h2>";
@@ -129,7 +130,7 @@ inline void write_results(const Options& opt,const Result& r){
   h<<"<h3>Hardware telemetry</h3><p>"<<html(a.telemetry_source)<<"</p><table><tr><th>Metric</th><th>Average</th><th>Peak</th><th>Samples</th></tr>";for(auto f:telemetry_fields){auto m=summarize(a.telemetry,f.field);h<<"<tr><td>"<<f.label<<"</td><td>"<<metric(m.average)<<"</td><td>"<<metric(m.peak)<<"</td><td>"<<m.count<<"</td></tr>";}h<<"</table>";
   for(size_t k=0;k<a.frames.size();++k)c<<a.name<<','<<k+1<<','<<a.frames[k]<<'\n';
  }
- j<<"],\"gpu_score\":";bool scored=r.complete&&r.scenes.size()==size_t((opt.api=="dx9"||opt.api=="dx10")?3:2)&&!opt.smoke&&!opt.vsync&&!r.diagnostic;
+ j<<"],\"gpu_score\":";bool scored=r.complete&&r.scenes.size()==size_t(3)&&!opt.smoke&&!opt.vsync&&!r.diagnostic;
  double gpu_score=scored?100*std::exp(logsum/r.scenes.size()):-1;nullable(j,gpu_score);
  if(scored)h<<"<h2>GPU score ("<<html(r.engine)<<"): "<<gpu_score<<"</h2>";
  double overall=r.complete&&cpu_score>=0&&gpu_score>=0?std::sqrt(cpu_score*gpu_score):-1;

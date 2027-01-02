@@ -60,7 +60,7 @@ float4 PS(PixelIn i):PIX{
  float water=step(1.4,i.pigment.a);float wave=.65*sin(wp.x*6+wp.z*2.2+c[6].w*2)+.35*cos(wp.z*8+wp.x*3.1-c[6].w*1.7);
  col=lerp(col,col+float3(.028,.055,.07)*wave,water);float road=step(.21,i.pigment.a)*(1-step(.28,i.pigment.a));float snow=c[7].x*smoothstep(.18,.85,n.y)*(1-water)*(1-road*.82);col=lerp(col,float3(.80,.86,.91),snow*.88);
  float lit=(.38+.62*max(dot(n,c[4].xyz),0))*c[4].w;float amber=step(.50,i.pigment.a)*(1-step(.52,i.pigment.a))*c[7].y;
-#if defined(LEGACY) || defined(DX10_ADVANCED)
+#if defined(LEGACY) || defined(DX10_ADVANCED) || defined(DX11_ADVANCED)
  // Shader Model 3+ detail lighting: derivative-based bump normal, mineral/masonry
  // detail, Fresnel water, anisotropic ripples and energy-rich window emission.
  float3 eye=normalize(c[6].xyz-wp);
@@ -92,8 +92,8 @@ float4 PS(PixelIn i):PIX{
  shade+=amber*float3(2.8,1.4,.32);
  float fog=1-exp(-length(c[6].xyz-wp)*c[5].w*(1.0+.30*c[7].x));
  shade=lerp(shade,c[5].rgb,saturate(fog));
- #ifdef LEGACY
- // SM3 forward tone mapping; no claim of an HDR render-target on DX9.
+ #if defined(LEGACY) || defined(DX11_ADVANCED)
+ // Forward tone mapping; no claim of an HDR render-target on DX9.
  shade=shade/(1+.42*shade);
  shade=pow(max(shade,0),.82);
  #endif
@@ -104,7 +104,7 @@ float4 PS(PixelIn i):PIX{
  float fog=clamp(length(c[6].xyz-wp)*c[5].w,0,.85);return float4(lerp(shade,c[5].rgb,fog),1);
 #endif
 }
-#ifdef DX10_ADVANCED
+#if defined(DX10_ADVANCED) || defined(DX11_ADVANCED)
 // Native SM4 geometry shader generates additional meadow detail from ground triangles.
 Varying GroundBlade(float3 p,float3 n,float3 col){
  Varying o;float4 q=float4(p,1);
@@ -117,7 +117,7 @@ void GS(triangle Varying input[3],inout TriangleStream<Varying> stream){
  float3 p=(input[0].wp+input[1].wp+input[2].wp)/3.0;
  float3 n=normalize(input[0].wn+input[1].wn+input[2].wn);
  float seed=frac(sin(dot(p.xz,float2(53.72,71.91)))*12345.67);
- float coverage=.25+.30*c[7].z;
+ float coverage=.02+.02*c[7].z;
  if(abs(input[0].pigment.a-.94)<.005&&n.y>.75&&seed<coverage){
   float3 side=float3(.04*cos(seed*31.4),0,.04*sin(seed*31.4));
   float3 tip=p+float3(.07*sin(p.x+c[6].w),.22+seed*.22,.05);

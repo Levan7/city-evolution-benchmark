@@ -43,3 +43,9 @@ std::unique_ptr<Renderer> make_vk(void* window,const Options&,const World&);
 void validate_dx_shaders();
 std::unique_ptr<Renderer> make_dx(void* window,const Options&,const World&);
 #endif
+// Shared cinematic scene and camera contract (right-handed, Y-up).
+World make_cinematic_world(const std::filesystem::path&,int scene,int quality);
+struct CinematicCamera {Vec eye,target,sun,sky;float day,night,snow,fog;};
+CinematicCamera cinematic_camera(int scene,double progress);
+Frame cinematic_frame(int scene,double progress,float aspect,int quality);
+void export_cinematic_world(const World&,const std::filesystem::path&);

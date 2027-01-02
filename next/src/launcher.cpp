@@ -40,7 +40,7 @@ void run(HWND wnd){
  const wchar_t* apis[]={L"dx9",L"dx10",L"dx11",L"dx12",L"gl",L"vulkan"};const wchar_t* ps[]={L"low",L"medium",L"high"};const wchar_t* sizes[]={L"1280x720",L"1920x1080",L"2560x1440",L"3840x2160",L"1024x768",L"1600x900"};const wchar_t* modes[]={L"all",L"gpu",L"cpu"};
  int a=sel(api),p=sel(preset),r=sel(res),t=sel(test),d=sel(display);if(a<0||p<0||r<0||t<0||d<0)return;
  const auto exe=base/L"CEBenchmark.exe";if(!std::filesystem::is_regular_file(exe)){MessageBoxW(wnd,L"CEBenchmark.exe is missing.",L"Cannot launch",MB_ICONERROR);return;}
- if(t!=2&&!(a<=1?std::filesystem::exists(base/L"assets"/L"models.cebm"):std::filesystem::exists(base/L"assets"/apis[a]/L"core/shader/default.hps"))){MessageBoxW(wnd,L"The selected renderer's compiled engine assets are missing.",L"Cannot launch",MB_ICONERROR);return;}
+ if(t!=2&&(!std::filesystem::exists(base/L"assets"/L"models.cebm")||(a>=3&&(!std::filesystem::exists(base/L"CEBenchmark-Godot.exe")||!std::filesystem::exists(base/L"CEBenchmark-Godot.pck"))))){MessageBoxW(wnd,L"The selected renderer's compiled engine assets are missing.",L"Cannot launch",MB_ICONERROR);return;}
  std::error_code ec;std::filesystem::create_directories(base/L"results",ec);if(ec){MessageBoxW(wnd,L"Cannot create results directory. Extract to a writable folder.",L"Cannot launch",MB_ICONERROR);return;}
  SYSTEMTIME time;GetLocalTime(&time);wchar_t name[110];swprintf(name,110,L"run-%04u%02u%02u-%02u%02u%02u-%03u.json",time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond,time.wMilliseconds);
  output=base/L"results"/name;logpath=output;logpath.replace_extension(L".log");progresspath=output;progresspath.replace_extension(L".progress");last_progress=GetTickCount64();progress_time={};last_stage=L"Starting process";timed_out=false;cancelled=false;
@@ -66,9 +66,9 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
   font=CreateFontW(-19,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
   big=CreateFontW(-32,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
   control(w,L"STATIC",L"City Evolution Benchmark",0,24,18,520,45,0,big);
-  control(w,L"STATIC",L"0.4 ALPHA  •  HARFANG / bgfx",0,26,65,520,30);
+  control(w,L"STATIC",L"0.5 CINEMATIC  •  CE Native / Godot",0,26,65,520,30);
   control(w,L"STATIC",L"Graphics API",0,28,115,220,27);
-  api=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,28,144,244,220,1);fill(api,std::array{L"DirectX 9 (SM 3.0)",L"DirectX 10 (SM 4.0)",L"DirectX 11",L"DirectX 12",L"OpenGL",L"Vulkan"},2);
+  api=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,28,144,244,220,1);fill(api,std::array{L"DirectX 9 (SM 3.0)",L"DirectX 10 (SM 4.0)",L"DirectX 11 (SM 5.0)",L"DirectX 12 (Godot)",L"OpenGL (Godot)",L"Vulkan (Godot)"},2);
   control(w,L"STATIC",L"Quality preset",0,300,115,220,27);
   preset=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,300,144,244,140,2);fill(preset,std::array{L"Low",L"Medium",L"High"},1);
   control(w,L"STATIC",L"Resolution",0,28,197,220,27);
