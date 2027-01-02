@@ -1,7 +1,7 @@
 name: Windows benchmark build
 on:
   push:
-    branches: [main]
+    branches: [v0.1-native]
   workflow_dispatch:
 permissions:
   contents: read

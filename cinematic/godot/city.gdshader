@@ -9,7 +9,12 @@ void vertex(){
  // UV.x is the original game's vehicle animation tag.
  if(UV.x > 0.5 && UV.x < 1.5) VERTEX.z += .32*sin(clock*.8);
  if(UV.x > 1.5 && UV.x < 2.5) VERTEX.x += .32*sin(clock*.8);
- if(UV.x > 2.5) VERTEX.z += .52*sin(clock*.5);
+ if(UV.x > 2.5 && UV.x < 3.5) VERTEX.z += .52*sin(clock*.5);
+ if(UV.x > 3.5 && UV.x < 4.5) VERTEX.y += .42*sin(clock*1.2);
+ if(UV.x > 4.5 && UV.x < 5.5){
+  float p=clamp(clock/25.0,0.0,1.0);
+  VERTEX+=vec3(1.4*sin(p*10.6814),3.1+.6*sin(p*14.4513),-17.0+39.0*p);
+ }
  position_world = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
  normal_world = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 }
@@ -34,5 +39,6 @@ void fragment(){
  NORMAL=normalize(max(abs(det),.00001)*NORMAL-sign(det)*(dFdx(height)*a+dFdy(height)*b));
  ROUGHNESS=mix(.85,.28,window);
  SPECULAR=.38;
- EMISSION=window*night*vec3(2.8,1.4,.32);
+ float marker=step(.68,tag)*(1.0-step(.74,tag));
+ EMISSION=window*night*vec3(2.8,1.4,.32)+marker*vec3(1.9,.85,.18);
 }

@@ -1,7 +1,7 @@
 name: HARFANG benchmark alpha — Windows
 on:
   push:
-    branches: [main, v0.2-harfang]
+    branches: [v0.2-harfang]
   workflow_dispatch:
 permissions:
   contents: read

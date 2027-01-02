@@ -13,7 +13,7 @@ std::filesystem::path exe_directory(){wchar_t path[32768];auto n=GetModuleFileNa
 }
 #endif
 namespace ce {
-int camera_regression(){for(int s=0;s<3;++s){auto a=cinematic_camera(s,.1),b=cinematic_camera(s,.8);if(dot(a.eye-b.eye,a.eye-b.eye)<25)return 1;auto f=cinematic_frame(s,.5,16.f/9,1);for(auto x:f.data)if(!std::isfinite(x))return 2;}std::cout<<"PASS: three cinematic camera paths\n";return 0;}
+int camera_regression(){for(int s=0;s<5;++s){auto a=cinematic_camera(s,.1),b=cinematic_camera(s,.8);if(dot(a.eye-b.eye,a.eye-b.eye)<25)return 1;auto f=cinematic_frame(s,.5,16.f/9,1);for(auto x:f.data)if(!std::isfinite(x))return 2;}std::cout<<"PASS: five cinematic camera paths\n";return 0;}
 void gpu_tests(const Options& opt,Result& result){
 #ifndef _WIN32
  throw std::runtime_error("This hybrid launcher currently targets Windows; the Godot scene project can run natively on Linux.");
@@ -23,7 +23,7 @@ void gpu_tests(const Options& opt,Result& result){
  const int quality=opt.preset=="low"?0:opt.preset=="medium"?1:2;
  result.engine=opt.api=="gl"?"Godot / Compatibility":"Godot / Forward+";
  auto folder=std::filesystem::absolute(opt.output);folder.replace_extension(".cinematic");std::filesystem::create_directories(folder);
- for(int stage=0;stage<3;++stage){
+ for(int stage:selected_stages(opt)){
   SceneResult sr;sr.name=cinematic_titles[stage];heartbeat(opt,"Building "+sr.name);
   auto geometry=folder/(std::to_wstring(stage)+L".scene");auto out=folder/(std::to_wstring(stage)+L".frames");
   auto measure=std::filesystem::path(out.wstring()+L".measuring"),telemetry=std::filesystem::path(out.wstring()+L".telemetry");
@@ -53,6 +53,12 @@ void gpu_tests(const Options& opt,Result& result){
   }
   DWORD exit=0;GetExitCodeProcess(child.process,&exit);double end=monitor.time();monitor.finish();
   if(exit!=0)throw std::runtime_error("Godot failed in "+sr.name+" (exit "+std::to_string(exit)+"). Check console log; no renderer fallback accepted.");
+  std::ifstream log(folder/(std::to_wstring(stage)+L".godot.log"));std::string event;
+  while(std::getline(log,event)){
+   if(event.find("SCRIPT ERROR")!=std::string::npos||event.find("Shader compilation failed")!=std::string::npos||event.rfind("ERROR:",0)==0)
+    throw std::runtime_error("Godot renderer reported an error in "+sr.name+": "+event);
+  }
+  if(opt.smoke&&(!std::filesystem::exists(std::filesystem::path(out.wstring()+L".mid.png"))||!std::filesystem::exists(std::filesystem::path(out.wstring()+L".png"))))throw std::runtime_error("Missing rendered diagnostic frames in "+sr.name);
   std::ifstream f(out);std::string actual,adapter,method,count,vsync,line;
   if(!std::getline(f,actual)||!std::getline(f,adapter)||!std::getline(f,method)||!std::getline(f,count)||!std::getline(f,vsync))throw std::runtime_error("Godot frame report missing");
   if(actual!=std::string(driver.begin(),driver.end())||method!=(opt.api=="gl"?"gl_compatibility":"forward_plus"))throw std::runtime_error("Unexpected Godot renderer");

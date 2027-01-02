@@ -14,6 +14,8 @@ void main(){
  if(tag==1.0)pos.z+=0.32*sin(c[6].w*.8);
  if(tag==2.0)pos.x+=0.32*sin(c[6].w*.8);
  if(tag==3.0)pos.z+=0.52*sin(c[6].w*.5);
+ if(tag==4.0)pos.y+=.42*sin(c[6].w*1.2);
+ if(tag==5.0){float p=clamp(c[6].w/25.,0.,1.);pos+=vec3(1.4*sin(p*10.6814),3.1+.6*sin(p*14.4513),-17+39*p);}
  vec4 q=vec4(pos,1.0);
  vec4 p=vec4(dot(c[0],q),dot(c[1],q),dot(c[2],q),dot(c[3],q));
  gl_Position=vec4(p.xy,p.z*2.0-p.w,p.w);
@@ -37,6 +39,11 @@ void main(){
  float amber=step(.50,pigment.a)*(1.0-step(.52,pigment.a))*c[7].y;
  vec3 shade=col*grain*lit+amber*vec3(.62,.36,.11);
  shade+=water*pow(max(dot(reflect(-c[4].xyz,n),normalize(c[6].xyz-wp)),0.0),24.0)*c[4].w*.4;
+ float p=clamp(c[6].w/25.,0.,1.);
+ vec3 firefly=vec3(1.4*sin(p*10.6814),3.1+.6*sin(p*14.4513),-17+39*p);
+ vec3 delta=firefly-wp;
+ if(abs(c[7].w-1.)<.1)shade+=col*vec3(1.0,.72,.22)*3.2*max(dot(n,normalize(delta+vec3(.0001))),0.)/(1.+dot(delta,delta));
+ shade+=step(.68,pigment.a)*(1.-step(.74,pigment.a))*vec3(.95,.56,.13);
  float fog=clamp(length(c[6].xyz-wp)*c[5].w,0.0,.85);
  outColor=vec4(mix(shade,c[5].rgb,fog),1.0);
 }
@@ -53,7 +60,7 @@ cbuffer Frame : register(b0){float4 c[8];};
 #endif
 struct Input{float3 position:POSITION;float3 normal:NORMAL;float4 color:TEXCOORD0;};
 struct Varying{float4 position:POS;float3 wp:TEXCOORD0;float3 wn:TEXCOORD1;float4 pigment:TEXCOORD2;};
-Varying VS(Input i){Varying o;float tag=floor(i.color.a/2.0);float3 pos=i.position;if(tag==1)pos.z+=.32*sin(c[6].w*.8);if(tag==2)pos.x+=.32*sin(c[6].w*.8);if(tag==3)pos.z+=.52*sin(c[6].w*.5);float4 q=float4(pos,1);o.position=float4(dot(c[0],q),dot(c[1],q),dot(c[2],q),dot(c[3],q));o.wp=pos;o.wn=i.normal;o.pigment=float4(i.color.rgb,i.color.a-tag*2.0);return o;}
+Varying VS(Input i){Varying o;float tag=floor(i.color.a/2.0);float3 pos=i.position;if(tag==1)pos.z+=.32*sin(c[6].w*.8);if(tag==2)pos.x+=.32*sin(c[6].w*.8);if(tag==3)pos.z+=.52*sin(c[6].w*.5);if(tag==4)pos.y+=.42*sin(c[6].w*1.2);if(tag==5){float p=saturate(c[6].w/25);pos+=float3(1.4*sin(p*10.6814),3.1+.6*sin(p*14.4513),-17+39*p);}float4 q=float4(pos,1);o.position=float4(dot(c[0],q),dot(c[1],q),dot(c[2],q),dot(c[3],q));o.wp=pos;o.wn=i.normal;o.pigment=float4(i.color.rgb,i.color.a-tag*2.0);return o;}
 struct PixelIn{float3 wp:TEXCOORD0;float3 wn:TEXCOORD1;float4 pigment:TEXCOORD2;};
 float4 PS(PixelIn i):PIX{
  float3 wp=i.wp,n=normalize(i.wn),col=i.pigment.rgb;float grain=.97+.03*sin(wp.x*7.3+wp.z*9.1)*sin(wp.y*8.2-wp.z*5.7);
@@ -90,6 +97,9 @@ float4 PS(PixelIn i):PIX{
  float3 sky=lerp(c[5].rgb,float3(.65,.78,.88),saturate(eye.y));
  shade=lerp(shade,lerp(shade,sky,.26+.68*fresnel)+float3(1,.85,.63)*spec*1.4,water);
  shade+=amber*float3(2.8,1.4,.32);
+ float p=saturate(c[6].w/25);float3 delta=float3(1.4*sin(p*10.6814),3.1+.6*sin(p*14.4513),-17+39*p)-wp;
+ if(abs(c[7].w-1)<.1)shade+=col*float3(1,.72,.22)*3.2*saturate(dot(n,normalize(delta+float3(.0001,.0001,.0001))))/(1+dot(delta,delta));
+ shade+=step(.68,i.pigment.a)*(1-step(.74,i.pigment.a))*float3(1.9,.85,.18);
  float fog=1-exp(-length(c[6].xyz-wp)*c[5].w*(1.0+.30*c[7].x));
  shade=lerp(shade,c[5].rgb,saturate(fog));
  #if defined(LEGACY) || defined(DX11_ADVANCED)

@@ -114,7 +114,7 @@ Stats calculate_stats(const std::vector<double>& ms){
  return {1000.*ms.size()/total,q(.5),q(.95),q(.99),1000.*n/tail,total/1000.,ms.size()};
 }
 
-// Original City Evolution environments. All six APIs use this same geometry and timeline.
+// Original City Evolution environments. All renderer profiles use this same geometry and timeline.
 namespace {
 float cinematic_height(int scene,float x,float z){
  if(scene==0){
@@ -122,19 +122,96 @@ float cinematic_height(int scene,float x,float z){
   return 5.6f*std::clamp((23.f-d)/13.f,0.f,1.f)+.45f*std::sin(x*.14f)*std::sin(z*.12f)*std::min(1.f,std::max(0.f,(d-10)/5));
  }
  if(scene==1)return .7f*std::sin(z*.11f)+1.1f*std::sin(x*.12f)*std::sin(z*.07f)+.018f*x*x/(1+.07f*std::abs(x));
+ if(scene==3){
+  float d=std::max(std::abs(x)-18.f,std::abs(z)-30.f);
+  return .055f*std::sin(x*.41f)*std::cos(z*.17f)+std::clamp(d/12.f,0.f,1.f)*(2.5f+2.f*std::sin(x*.16f+z*.13f));
+ }
  return .06f*std::sin(x*.13f)*std::sin(z*.11f);
 }
 }
+// Original industrial props, with explicit flat normals and per-material tags.
+namespace {
+void block(World& w,Vec c,Vec size,Vec color,float tag=.38f){
+ Vec a=c-size*.5f,b=c+size*.5f;uint32_t start=uint32_t(w.indices.size());
+ auto face=[&](Vec n,Vec p,Vec q,Vec r,Vec t){auto v=[&](Vec x){return Vertex{x,n,color.x,color.y,color.z,tag};};quad(w,v(p),v(q),v(r),v(t));};
+ face({0,1,0},{a.x,b.y,a.z},{a.x,b.y,b.z},{b.x,b.y,b.z},{b.x,b.y,a.z});
+ face({0,-1,0},{a.x,a.y,a.z},{b.x,a.y,a.z},{b.x,a.y,b.z},{a.x,a.y,b.z});
+ face({1,0,0},{b.x,a.y,a.z},{b.x,b.y,a.z},{b.x,b.y,b.z},{b.x,a.y,b.z});
+ face({-1,0,0},{a.x,a.y,b.z},{a.x,b.y,b.z},{a.x,b.y,a.z},{a.x,a.y,a.z});
+ face({0,0,1},{a.x,a.y,b.z},{b.x,a.y,b.z},{b.x,b.y,b.z},{a.x,b.y,b.z});
+ face({0,0,-1},{b.x,a.y,a.z},{a.x,a.y,a.z},{a.x,b.y,a.z},{b.x,b.y,a.z});
+ draw(w,start);
+}
+void beam(World& w,Vec a,Vec b,float width,Vec color,float tag=.38f){
+ Vec d=unit(b-a),r=unit(cross(d,std::abs(d.y)>.95f?Vec{1,0,0}:Vec{0,1,0}))*width*.5f,u=unit(cross(d,r))*width*.5f;
+ Vec corners[]={a-r-u,a+r-u,a+r+u,a-r+u,b-r-u,b+r-u,b+r+u,b-r+u};
+ uint32_t start=uint32_t(w.indices.size());
+ auto f=[&](int i,int j,int k,int l){Vec n=unit(cross(corners[j]-corners[i],corners[k]-corners[i]));auto v=[&](int m){return Vertex{corners[m],n,color.x,color.y,color.z,tag};};quad(w,v(i),v(j),v(k),v(l));};
+ f(0,3,2,1);f(4,5,6,7);f(0,1,5,4);f(1,2,6,5);f(2,3,7,6);f(3,0,4,7);draw(w,start);
+}
+void outpost(World& w,int quality){
+ const Vec steel{.23f,.29f,.32f}, rust{.34f,.22f,.16f}, dark{.075f,.11f,.13f}, frost{.70f,.78f,.83f}, signal{.53f,.19f,.085f};
+ // Low science labs flank an empty, windswept access lane.
+ for(int side:{-1,1})for(int k=0;k<3;k++){
+  float x=side*(9.1f+(k%2)*1.1f),z=-18.f+15.f*k,ht=3.7f+(k%2)*1.2f;
+  block(w,{x,ht*.5f,z},{7.8f,ht,10.4f},k%2?steel:rust);
+  block(w,{x,ht+.2f,z},{8.2f,.4f,10.8f},frost);
+  for(int i=-5;i<=5;i++){float zz=z+i*.92f;block(w,{x-side*3.95f,ht*.5f,zz},{.16f,ht,.14f},steel);}
+  for(int i=-1;i<=1;i++){float zz=z+i*2.7f;block(w,{x-side*4.04f,2.25f,zz},{.12f,1.05f,1.8f},dark,.47f);block(w,{x-side*4.13f,2.25f,zz},{.11f,1.15f,.08f},steel);}
+  block(w,{x-side*4.05f,1.08f,z-4.0f},{.18f,2.15f,1.4f},dark,.47f);
+  block(w,{x-side*4.18f,2.8f,z-4.f},{.30f,.15f,.60f},Vec{.75f,.35f,.08f},.71f);
+  block(w,{x,ht+.7f,z+2.3f},{2.4f,1.f,1.5f},steel);
+  for(int i=0;i<7;i++)block(w,{x-1.f+i*.33f,ht+.7f,z+3.07f},{.13f,.65f,.08f},dark);
+  for(int i=0;i<4;i++)block(w,{x-side*(4.9f+i*.40f),.25f,z+3.5f},{.36f,.46f,.72f},i%2?rust:steel);
+ }
+ // Tall weather-instrument mast, framed empty equipment bay and pipes.
+ for(int side:{-1,1}){
+  float x=side*13.7f;
+  for(int j=0;j<4;j++){
+   float y=j*2.8f;
+   beam(w,{x-1.5f,y,24},{x-1.5f,y+2.8f,24},.18f,steel);beam(w,{x+1.5f,y,24},{x+1.5f,y+2.8f,24},.18f,steel);
+   beam(w,{x-1.5f,y,24},{x+1.5f,y+2.8f,24},.12f,rust);beam(w,{x+1.5f,y,24},{x-1.5f,y+2.8f,24},.12f,rust);
+  }
+  beam(w,{x-2,11.2f,24},{x+2,11.2f,24},.17f,steel);
+  block(w,{x,11.45f,24},{.24f,.35f,.24f},signal,.72f);
+  for(int k=0;k<7;k++){float z=-25.f+k*8.f;block(w,{side*16.5f,1.8f,z},{.19f,3.6f,.19f},steel);beam(w,{side*16.5f,2.85f,z},{side*16.5f,2.85f,z+8},.42f,rust);}
+  for(int k=0;k<10+quality*7;k++){
+   uint32_t seed=h(side,k);float z=-29.f+float(seed%580)/10.f,xp=side*(5.0f+float((seed>>10)%35)/10.f);
+   if(std::abs(z+18)<4||std::abs(z+3)<4||std::abs(z-12)<4)continue;
+   float ht=.55f+float(seed%6)*.11f;
+   block(w,{xp,ht*.5f,z},{1.2f,ht,1.1f},seed%2?rust:steel);
+   block(w,{xp,ht+.03f,z},{1.25f,.10f,1.15f},frost);
+  }
+ }
+ // Distinct final silhouette: fenced observation platform and raised sensor array.
+ block(w,{0,.6f,29},{14,1.2f,6},dark);
+ block(w,{0,1.3f,29},{14.3f,.2f,6.2f},frost);
+ for(int side:{-1,1}){beam(w,{side*5.f,1.4f,29},{side*5.f,8.9f,29},.36f,steel);beam(w,{side*5.f,8.9f,29},{0,10.2f,29},.26f,steel);}
+ for(int k=-5;k<=5;k++){beam(w,{float(k),7.5f+std::abs(k)*.18f,28},{float(k),9.4f+std::abs(k)*.10f,30},.28f,steel);}
+}
+}
+
 World make_cinematic_world(const std::filesystem::path& path,int scene,int quality){
- if(scene<0||scene>2||quality<0||quality>2)throw std::runtime_error("Invalid cinematic scenario");
- Models models=load(path);World w;const int half=quality==0?36:quality==1?48:62;
+ if(scene<0||scene>4||quality<0||quality>2)throw std::runtime_error("Invalid cinematic scenario");
+ World w;
+ if(scene==4){
+  // Independent feature test: exactly 1,536 solid floating cubes at every quality.
+  // The profile changes shading settings, not cube count.
+  for(int z=0;z<8;z++)for(int y=0;y<12;y++)for(int x=0;x<16;x++){
+   uint32_t r=h(x+y*31,z);Vec c{.18f+float(r%100)*.006f,.22f+float((r>>9)%100)*.006f,.28f+float((r>>17)%100)*.006f};
+   block(w,{(x-7.5f)*1.65f,1.0f+y*1.65f,(z-3.5f)*1.65f},{1.05f,1.05f,1.05f},c,8.38f);
+  }
+  return w;
+ }
+ Models models=load(path);const int half=quality==0?36:quality==1?48:62;
  auto height=[&](float x,float z){return cinematic_height(scene,x,z);};
  auto vtx=[&](float x,float z){float y=height(x,z),t=.92f+.16f*float(h(int(x*2),int(z*2))%101)/100.f;
   Vec n=unit({height(x-.1f,z)-height(x+.1f,z),.2f,height(x,z-.1f)-height(x,z+.1f)});
-  Vec c=scene==0?Vec{.68f,.76f,.82f}:scene==1?Vec{.25f,.34f,.17f}:Vec{.28f,.34f,.25f};
+  Vec c=(scene==0||scene==3)?Vec{.68f,.76f,.82f}:scene==1?Vec{.25f,.34f,.17f}:Vec{.28f,.34f,.25f};
   if(scene==0&&std::abs(x)<1.75f&&z<6)c={.35f,.32f,.30f};
+  if(scene==3&&std::abs(x)<3.f)c={.30f,.36f,.39f};
   if(scene==1&&std::abs(x-2.f*std::sin(z*.10f))<1.5f)c={.34f,.27f,.17f};
-  return Vertex{{x,y,z},n,c.x*t,c.y*t,c.z*t,.94f};};
+  return Vertex{{x,y,z},n,c.x*t,c.y*t,c.z*t,(scene==3&&std::abs(x)<3.f)?.25f:.94f};};
  for(int z=-half;z<half;z+=4)for(int x=-half;x<half;x+=4){uint32_t start=uint32_t(w.indices.size());
   for(int j=z;j<std::min(z+4,half);++j)for(int i=x;i<std::min(x+4,half);++i)
    quad(w,vtx(float(i),float(j)),vtx(float(i+1),float(j)),vtx(float(i+1),float(j+1)),vtx(float(i),float(j+1)));
@@ -156,7 +233,7 @@ World make_cinematic_world(const std::filesystem::path& path,int scene,int quali
    if(scene==1&&std::abs(xf-2.f*std::sin(zf*.10f))<3.4f)continue;
    put(43+r%3,0,xf,zf,3.6f+float(r%43)*.071f,float(r%360)*pi/180.f);
   }
- }else{
+ }else if(scene==2){
   const unsigned buildings[]={64,65,66,67,68,69,101,102,103,104,106,108,113,75};
   // Boulevard, cross streets and packed original buildings. Roads are original game models.
   for(int z=-half+1;z<half-1;z+=2)for(int x=-half+1;x<half-1;x+=2){
@@ -169,6 +246,16 @@ World make_cinematic_world(const std::filesystem::path& path,int scene,int quali
    }
   }
  }
+ if(scene==1)block(w,{0,0,0},{.20f,.20f,.20f},{.96f,.79f,.23f},10.70f);
+ if(scene==3){
+  outpost(w,quality);
+  // Sparse windswept pines outside the station perimeter.
+  int step=quality==0?8:quality==1?6:4;
+  for(int z=-half+2;z<half-2;z+=step)for(int x=-half+2;x<half-2;x+=step){
+   if(std::abs(x)<21&&std::abs(z)<34)continue;
+   uint32_t r=h(x+313,z);if(r%100<58)put(43+r%3,0,float(x),float(z),3.2f+float(r%40)*.055f,float(r%360)*pi/180);
+  }
+ }
  if(w.indices.empty()||w.vertices.empty())throw std::runtime_error("Empty cinematic world");
  return w;
 }
@@ -177,13 +264,15 @@ CinematicCamera cinematic_camera(int scene,double progress){
  CinematicCamera c{};
  if(scene==0){c.eye={-13.f+25.f*p,4.5f+7.5f*std::sin(a*.84f),-25.f+32.f*p};c.target={0,9.0f,13};c.sun=unit({-.62f,.53f,-.44f});c.sky={.34f,.47f,.62f};c.day=.85f;c.night=.18f;c.snow=1;c.fog=.012f;}
  else if(scene==1){c.eye={2.f*std::sin((-25.f+48.f*p)*.10f),2.2f+.5f*std::sin(a),-25.f+48.f*p};c.target={c.eye.x+1.3f,c.eye.y+.6f,c.eye.z+9.f};c.sun=unit({-.78f,.34f,.42f});c.sky={.42f,.54f,.62f};c.day=1.15f;c.fog=.018f;}
- else {c.eye={0.8f+1.5f*std::sin(a),4.2f+3.5f*std::sin(a),-29.f+53.f*p};c.target={-1.5f,2.9f,c.eye.z+11.f};c.sun=unit({-1.f,.70f-.67f*p,-.35f});c.sky={.45f-.34f*p,.50f-.39f*p,.66f-.42f*p};c.day=1.06f-.88f*p;c.night=std::clamp((p-.21f)*1.55f,0.f,1.f);c.fog=.008f;}
+ else if(scene==2){c.eye={0.8f+1.5f*std::sin(a),4.2f+3.5f*std::sin(a),-29.f+53.f*p};c.target={-1.5f,2.9f,c.eye.z+11.f};c.sun=unit({-1.f,.70f-.67f*p,-.35f});c.sky={.45f-.34f*p,.50f-.39f*p,.66f-.42f*p};c.day=1.06f-.88f*p;c.night=std::clamp((p-.21f)*1.55f,0.f,1.f);c.fog=.008f;}
+ else if(scene==3){c.eye={1.5f*std::sin(a*1.7f),2.6f+1.5f*std::sin(a),-34.f+57.f*p};c.target={2.f*std::sin(a*2.f),2.7f,c.eye.z+10.f};c.sun=unit({-.58f,.30f,-.45f});c.sky={.16f,.23f,.34f};c.day=.52f;c.night=.65f;c.snow=1;c.fog=.022f;}
+ else {c.eye={30.f*std::cos(a),12.f+8.f*std::sin(a),-26.f-10.f*std::sin(a)};c.target={0,10,0};c.sun=unit({-.52f,.76f,-.35f});c.sky={.10f,.15f,.23f};c.day=1.15f;c.fog=.003f;}
  return c;
 }
 Frame cinematic_frame(int scene,double p,float aspect,int quality){
  auto c=cinematic_camera(scene,p);Vec f=unit(c.target-c.eye),r=unit(cross(f,{0,1,0})),u=unit(cross(r,f));float v=1.f/std::tan(60.f*pi/360.f),near=.15f,far=180.f,A=far/(far-near),B=-near*far/(far-near);
  Frame b;auto row=[&](int i,Vec x,float w){b.data[4*i]=x.x;b.data[4*i+1]=x.y;b.data[4*i+2]=x.z;b.data[4*i+3]=w;};
- row(0,r*(v/aspect),-dot(r,c.eye)*(v/aspect));row(1,u*v,-dot(u,c.eye)*v);row(2,f*A,B-dot(f,c.eye)*A);row(3,f,-dot(f,c.eye));row(4,c.sun,c.day);row(5,c.sky,c.fog);row(6,c.eye,float(p)*25.f);row(7,{c.snow,c.night,float(quality)},0);return b;
+ row(0,r*(v/aspect),-dot(r,c.eye)*(v/aspect));row(1,u*v,-dot(u,c.eye)*v);row(2,f*A,B-dot(f,c.eye)*A);row(3,f,-dot(f,c.eye));row(4,c.sun,c.day);row(5,c.sky,c.fog);row(6,c.eye,float(p)*25.f);row(7,{c.snow,c.night,float(quality)},float(scene));return b;
 }
 // CEBSCN01 chunks use local 32-bit indices, capped at 60k vertices. No 16-bit rollover.
 void export_cinematic_world(const World&w,const std::filesystem::path& path){

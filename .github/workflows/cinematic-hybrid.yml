@@ -1,7 +1,7 @@
 name: Cinematic Hybrid — Windows
 on:
   push:
-    branches: [cinematic-hybrid-alpha]
+    branches: [main, cinematic-hybrid-alpha, cinematic-0.6-audit]
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,8 +43,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
           cmake --build hybrid-build --config Release --parallel 3
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          cmake -S next -B legacy-build -A Win32 "-DSDL2_SDK_PATH=$env:SDLSDK"
+          if ($LASTEXITCODE -ne 0) { throw '32-bit legacy configure failed' }
+          cmake --build legacy-build --config Release --target CEBenchmark --parallel 3
+          if ($LASTEXITCODE -ne 0) { throw '32-bit legacy build failed' }
+          & legacy-build/Release/CEBenchmark-Legacy.exe --list-apis
+          if ($LASTEXITCODE -ne 0) { throw '32-bit legacy executable failed' }
           ctest --test-dir hybrid-build -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
+          python -m json.tool hybrid-build/cpu-smoke.json | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Malformed checkpoint result' }
+          python -m json.tool hybrid-build/test-results/result.json | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Malformed test result' }
       - name: Validate every scene and preset, export native Godot build
         shell: pwsh
         run: |
@@ -52,7 +62,7 @@ jobs:
           & $env:GODOT_EXE --headless --path cinematic/godot --import
           if ($LASTEXITCODE -ne 0) { throw 'Godot import failed' }
           $geometry = Join-Path $env:RUNNER_TEMP 'cinematic.scene'
-          foreach ($stage in 0..2) {
+          foreach ($stage in 0..4) {
             foreach ($quality in 0..2) {
               & hybrid-build/Release/ce-scene-export.exe assets/models.cebm $stage $quality $geometry
               if ($LASTEXITCODE -ne 0) { throw 'Scene generation failed' }
@@ -67,35 +77,40 @@ jobs:
         shell: pwsh
         run: |
           $dir = 'hybrid-package'
-          New-Item -ItemType Directory -Force $dir,"$dir/assets","$dir/licenses" | Out-Null
+          New-Item -ItemType Directory -Force $dir,"$dir/assets","$dir/licenses","$dir/legacy" | Out-Null
           Copy-Item hybrid-build/Release/CEBenchmark.exe,hybrid-build/Release/CEBenchmark-Launcher.exe,hybrid-build/Release/CEBenchmark-Godot.exe,hybrid-build/Release/CEBenchmark-Godot.pck $dir
+          Copy-Item legacy-build/Release/CEBenchmark-Legacy.exe,legacy-build/Release/SDL2.dll "$dir/legacy"
           Get-ChildItem hybrid-build/Release -Filter *.dll | Copy-Item -Destination $dir
           Get-ChildItem hybrid-build/Release -Directory | Where-Object Name -Match "D3D12|Agility" | Copy-Item -Destination $dir -Recurse
           Copy-Item assets/models.cebm "$dir/assets"
           Copy-Item cinematic/README.md "$dir/README.md"
           Copy-Item COPYING*.txt,assets/credits.txt "$dir/licenses"
+          New-Item -ItemType Directory -Force "$dir/licenses/legacy-sdk" | Out-Null
+          Copy-Item legacy-build/legacy-sdk/* "$dir/licenses/legacy-sdk"
+          curl.exe -fL --retry 2 https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt -o "$dir/licenses/legacy-sdk/LGPL-2.1.txt"
+          if ($LASTEXITCODE -ne 0) { throw 'Legacy SDK license missing' }
           Copy-Item "$env:SDLSDK/LICENSE.txt" "$dir/licenses/SDL2.txt"
           curl.exe -fL --retry 2 https://raw.githubusercontent.com/godotengine/godot/4.8-stable/LICENSE.txt -o "$dir/licenses/Godot.txt"
           if ($LASTEXITCODE -ne 0) { throw 'Godot license missing' }
           curl.exe -fL --retry 2 https://raw.githubusercontent.com/godotengine/godot/4.8-stable/COPYRIGHT.txt -o "$dir/licenses/Godot-third-party.txt"
           if ($LASTEXITCODE -ne 0) { throw 'Godot third-party notices missing' }
           "Source: https://github.com/Levan7/city-evolution-benchmark/tree/${{ github.sha }}" | Out-File -Encoding utf8 "$dir/licenses/SOURCE.txt"
-          Compress-Archive -Path "$dir/*" -DestinationPath CityEvolution-Benchmark-0.5-Cinematic-Windows-x64.zip
+          Compress-Archive -Path "$dir/*" -DestinationPath CityEvolution-Benchmark-0.6-Cinematic-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: CityEvolution-Benchmark-0.5-Cinematic-Windows-x64
-          path: CityEvolution-Benchmark-0.5-Cinematic-Windows-x64.zip
+          name: CityEvolution-Benchmark-0.6-Cinematic-Windows-x64
+          path: CityEvolution-Benchmark-0.6-Cinematic-Windows-x64.zip
           if-no-files-found: error
-      - name: Try all six APIs on hosted Windows (diagnostic only)
+      - name: Try all eight APIs on hosted Windows (diagnostic only)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force hardware-diagnostics | Out-Null
           $diag = (Resolve-Path hardware-diagnostics).Path
           Push-Location hybrid-package
-          foreach ($api in @('dx9','dx10','dx11','dx12','gl','vulkan')) {
+          foreach ($api in @('dx7','dx8','dx9','dx10','dx11','dx12','gl','vulkan')) {
             try {
               $p = Start-Process .\CEBenchmark.exe -ArgumentList "--api $api --test gpu --preset low --resolution 640x360 --smoke --output `"$diag/$api.json`"" -PassThru -RedirectStandardOutput "$diag/$api.log" -RedirectStandardError "$diag/$api.err"
-              if (!$p.WaitForExit(60000)) { $p.Kill(); $p.WaitForExit(); "Timed out on hosted VM" | Out-File -Append "$diag/$api.err" }
+              if (!$p.WaitForExit(120000)) { $p.Kill(); $p.WaitForExit(); "Timed out on hosted VM" | Out-File -Append "$diag/$api.err" }
               else { "Exit $($p.ExitCode)" | Out-File -Append "$diag/$api.err" }
             } catch { $_ | Out-File -Append "$diag/$api.err" }
           }
@@ -107,4 +122,41 @@ jobs:
           path: |
             validation-*.log
             hardware-diagnostics/
+          if-no-files-found: ignore
+  linux-opengl:
+    name: Real OpenGL Compatibility rendering (Mesa software)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install display and software OpenGL driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 python3-pil
+          curl -fL --retry 3 https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot_v4.8-stable_linux.x86_64
+      - name: Compile scene exporter and validate actual OpenGL frames
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          python tools/unpack-models.py
+          g++ -std=c++17 -O2 cinematic/export.cpp src/world.cpp -o /tmp/ce-scene-export
+          mkdir -p gl-validation
+          godot=/tmp/godot/Godot_v4.8-stable_linux.x86_64
+          "$godot" --headless --path cinematic/godot --import
+          for entry in 0:0 1:0 2:0 3:0 4:0 0:2 1:2 2:2 3:2; do
+            stage=${entry%:*}; quality=${entry#*:}
+            name="$PWD/gl-validation/$stage-$quality"
+            /tmp/ce-scene-export assets/models.cebm "$stage" "$quality" /tmp/scene.bin
+            timeout 100s xvfb-run -a -s "-screen 0 1024x768x24" "$godot" --path cinematic/godot --rendering-method gl_compatibility --rendering-driver opengl3 --resolution 640x360 --disable-vsync -- --world=/tmp/scene.bin --out="$name.frames" --driver=opengl3 --stage="$stage" --quality="$quality" --width=640 --height=360 --vsync=0 --smoke=1 2>&1 | tee "$name.log"
+            if grep -E 'SCRIPT ERROR|^ERROR:|Shader compilation failed' "$name.log"; then exit 1; fi
+            /usr/bin/python3 tests/verify_cinematic_gl.py "$name.frames"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: opengl-render-validation
+          path: gl-validation/
           if-no-files-found: ignore

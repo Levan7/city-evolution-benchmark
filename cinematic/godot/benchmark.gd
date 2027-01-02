@@ -1,6 +1,6 @@
 extends Node3D
 # Original City Evolution model data is baked once by the native coordinator.
-const TITLES = ["Winter Citadel", "Sun through the Pines", "City at Dusk"]
+const TITLES = ["Winter Citadel", "Sun through the Pines", "City at Dusk", "Aurora Station", "Floating Cubes"]
 var args: Dictionary = {}
 var scene_id: int = 0
 var quality: int = 0
@@ -23,7 +23,9 @@ var chunks: int = 0
 var max_draw_calls: int = 0
 var measured_resolution: Vector2i
 var failed: bool = false
+var captured_mid: bool = false
 var snow_fx: GPUParticles3D
+var firefly: OmniLight3D
 var lights: Array[OmniLight3D] = []
 func fail(message: String) -> void:
 	push_error(message)
@@ -37,7 +39,7 @@ func _ready() -> void:
 			args[parts[0].trim_prefix("--")] = parts[1]
 	scene_id = int(args.get("stage", "0"))
 	quality = int(args.get("quality", "0"))
-	if scene_id < 0 or scene_id > 2 or quality < 0 or quality > 2:
+	if scene_id < 0 or scene_id > 4 or quality < 0 or quality > 2:
 		fail("Invalid cinematic stage/quality")
 		return
 	var validation: bool = args.get("validate", "0") == "1"
@@ -129,6 +131,8 @@ func load_geometry(path: String) -> bool:
 		var instance := MeshInstance3D.new()
 		instance.mesh = mesh
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+		if scene_id == 1: instance.extra_cull_margin = 24.0
+		elif scene_id == 4: instance.extra_cull_margin = 1.0
 		add_child(instance)
 	return f.get_position() == f.get_length()
 func build_environment() -> void:
@@ -158,9 +162,9 @@ func build_environment() -> void:
 	if driver != "opengl3":
 		environment.ssao_enabled = quality > 0
 		environment.glow_enabled = quality > 0
-		environment.volumetric_fog_enabled = quality > 0 and scene_id < 2
-		environment.volumetric_fog_density = .012 if scene_id == 0 else .022
-		environment.volumetric_fog_anisotropy = .7
+		# Volumetric fog caused large block artifacts on some older GPUs.
+		# Use depth fog consistently until validated on physical hardware.
+		environment.volumetric_fog_enabled = false
 	var world_env := WorldEnvironment.new()
 	world_env.environment = environment
 	add_child(world_env)
@@ -182,7 +186,25 @@ func build_environment() -> void:
 				lamp.shadow_enabled = quality == 2 and z % 12 == 0
 				add_child(lamp)
 				lights.append(lamp)
-	if scene_id == 0:
+	if scene_id == 1:
+		firefly = OmniLight3D.new()
+		firefly.light_color = Color(1.0,.72,.22)
+		firefly.light_energy = 3.2
+		firefly.omni_range = 9
+		firefly.shadow_enabled = quality == 2
+		add_child(firefly)
+	if scene_id == 3:
+		# Emergency lamps at each quiet lab entrance.
+		for side in [-1,1]:
+			for k in range(3):
+				var lamp := OmniLight3D.new()
+				lamp.position = Vector3(side*(9.1+(k%2)*1.1-4.18),2.8,-22.0+15*k)
+				lamp.light_color = Color(1.0,.53,.19)
+				lamp.omni_range = 5.5
+				lamp.shadow_enabled = quality == 2
+				add_child(lamp)
+				lights.append(lamp)
+	if scene_id == 0 or scene_id == 3:
 		snow_fx = GPUParticles3D.new()
 		snow_fx.amount = [450,1200,2400][quality]
 		snow_fx.lifetime = 5
@@ -194,13 +216,17 @@ func build_environment() -> void:
 		pm.initial_velocity_min = .1
 		pm.initial_velocity_max = .5
 		pm.direction = Vector3(0,-1,0)
-		pm.scale_min = .025
-		pm.scale_max = .065
+		pm.scale_min = .38
+		pm.scale_max = .95
 		snow_fx.process_material = pm
-		var flake := QuadMesh.new()
+		# Small solid geometry avoids opaque billboard squares.
+		var flake := SphereMesh.new()
+		flake.radius = .037
+		flake.height = .074
+		flake.radial_segments = 4
+		flake.rings = 2
 		var flake_mat := StandardMaterial3D.new()
 		flake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		flake_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 		flake_mat.albedo_color = Color(.85,.93,1)
 		flake.material = flake_mat
 		snow_fx.draw_pass_1 = flake
@@ -250,7 +276,7 @@ func animate(p: float) -> void:
 		sky_color = Color(.42,.54,.62)
 		day = 1.15
 		environment.fog_density = .018
-	else:
+	elif scene_id == 2:
 		eye = Vector3(.8+1.5*sin(a),4.2+3.5*sin(a),-29+53*p)
 		target = Vector3(-1.5,2.9,eye.z+11)
 		direction = Vector3(-1,.70-.67*p,-.35)
@@ -258,6 +284,22 @@ func animate(p: float) -> void:
 		day = 1.06-.88*p
 		night = clampf((p-.21)*1.55,0,1)
 		environment.fog_density = .008
+	elif scene_id == 3:
+		eye = Vector3(1.5*sin(a*1.7),2.6+1.5*sin(a),-34+57*p)
+		target = Vector3(2*sin(a*2),2.7,eye.z+10)
+		direction = Vector3(-.58,.30,-.45)
+		sky_color = Color(.16,.23,.34)
+		day = .52
+		night = .65
+		environment.fog_density = .022
+		if snow_fx: snow_fx.position = eye + Vector3(0,5,0)
+	else:
+		eye = Vector3(30*cos(a),12+8*sin(a),-26-10*sin(a))
+		target = Vector3(0,10,0)
+		direction = Vector3(-.52,.76,-.35)
+		sky_color = Color(.10,.15,.23)
+		day = 1.15
+		environment.fog_density = .003
 	camera.position = eye
 	camera.look_at(target)
 	sun.look_at_from_position(direction.normalized()*10,Vector3.ZERO)
@@ -268,9 +310,15 @@ func animate(p: float) -> void:
 	environment.fog_light_color = sky_color
 	environment.ambient_light_energy = .30+.50*day
 	material.set_shader_parameter("clock",p*25)
-	material.set_shader_parameter("snow",1.0 if scene_id == 0 else 0.0)
+	material.set_shader_parameter("snow",1.0 if scene_id == 0 or scene_id == 3 else 0.0)
 	material.set_shader_parameter("night",night)
 	for lamp in lights: lamp.light_energy = 2.0*night
+	if firefly: firefly.position = Vector3(1.4*sin(p*10.6814),3.1+.6*sin(p*14.4513),-17+39*p)
+func capture_frame(suffix: String) -> void:
+	await RenderingServer.frame_post_draw
+	var image := get_viewport().get_texture().get_image()
+	if image == null or image.is_empty() or image.save_png(str(args.get("out",""))+suffix) != OK:
+		fail("Diagnostic frame capture failed")
 func _process(_delta: float) -> void:
 	if failed or start_ticks == 0: return
 	if Input.is_key_pressed(KEY_ESCAPE):
@@ -285,10 +333,16 @@ func _process(_delta: float) -> void:
 		var marker := FileAccess.open(str(args.get("out",""))+".measuring",FileAccess.WRITE)
 		if marker: marker.store_string("measuring")
 	var p := clampf((now-measurement_ticks)*.000001/duration,0,1) if measurement_ticks >= 0 else clampf(elapsed/warmup,0,1)
+	# Diagnostic mode must actually render several camera positions even on slow CI software GL.
+	if measurement_ticks >= 0 and args.get("smoke","0") == "1":
+		p = minf(p,float(frames.size())/5.0)
 	animate(p)
 	if measurement_ticks >= 0 and now > measurement_ticks and ms > 0:
 		frames.append(ms)
 		max_draw_calls = maxi(max_draw_calls, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+	if args.get("smoke","0") == "1" and measurement_ticks >= 0 and p >= .45 and not captured_mid:
+		captured_mid = true
+		capture_frame(".mid.png")
 	if now-last_hud>250000:
 		last_hud=now
 		hud.text = "%s  |  %s  |  %s\n%.1f FPS   %.2f ms  •  %s %d%%" % [TITLES[scene_id],driver,["LOW","MEDIUM","HIGH"][quality],1000/maxf(ms,.01),ms,"TEST" if measurement_ticks>=0 else "WARMUP",int(p*100)]
@@ -313,8 +367,5 @@ func _process(_delta: float) -> void:
 		out.close()
 		# Capture only diagnostic runs, after timing has stopped.
 		if args.get("smoke", "0") == "1":
-			await RenderingServer.frame_post_draw
-			var image := get_viewport().get_texture().get_image()
-			if image != null and not image.is_empty():
-				image.save_png(str(args.get("out",""))+".png")
-		get_tree().quit(0)
+			await capture_frame(".png")
+		if not failed: get_tree().quit(0)

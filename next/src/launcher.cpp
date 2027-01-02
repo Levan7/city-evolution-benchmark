@@ -37,10 +37,10 @@ void show_score(HWND w,DWORD code){
 }
 void run(HWND wnd){
  if(process){cancelled=true;TerminateProcess(process,2);return;}
- const wchar_t* apis[]={L"dx9",L"dx10",L"dx11",L"dx12",L"gl",L"vulkan"};const wchar_t* ps[]={L"low",L"medium",L"high"};const wchar_t* sizes[]={L"1280x720",L"1920x1080",L"2560x1440",L"3840x2160",L"1024x768",L"1600x900"};const wchar_t* modes[]={L"all",L"gpu",L"cpu"};
+ const wchar_t* apis[]={L"dx7",L"dx8",L"dx9",L"dx10",L"dx11",L"dx12",L"gl",L"vulkan"};const wchar_t* ps[]={L"low",L"medium",L"high"};const wchar_t* sizes[]={L"1280x720",L"1920x1080",L"2560x1440",L"3840x2160",L"1024x768",L"1600x900"};const wchar_t* modes[]={L"all",L"gpu",L"cpu",L"outpost",L"squares"};
  int a=sel(api),p=sel(preset),r=sel(res),t=sel(test),d=sel(display);if(a<0||p<0||r<0||t<0||d<0)return;
- const auto exe=base/L"CEBenchmark.exe";if(!std::filesystem::is_regular_file(exe)){MessageBoxW(wnd,L"CEBenchmark.exe is missing.",L"Cannot launch",MB_ICONERROR);return;}
- if(t!=2&&(!std::filesystem::exists(base/L"assets"/L"models.cebm")||(a>=3&&(!std::filesystem::exists(base/L"CEBenchmark-Godot.exe")||!std::filesystem::exists(base/L"CEBenchmark-Godot.pck"))))){MessageBoxW(wnd,L"The selected renderer's compiled engine assets are missing.",L"Cannot launch",MB_ICONERROR);return;}
+ const auto exe=(a<=1&&t!=2)?base/L"legacy"/L"CEBenchmark-Legacy.exe":base/L"CEBenchmark.exe";if(!std::filesystem::is_regular_file(exe)){MessageBoxW(wnd,L"The selected benchmark executable is missing. Extract the complete package.",L"Cannot launch",MB_ICONERROR);return;}
+ if(t!=2&&(!std::filesystem::exists(base/L"assets"/L"models.cebm")||(a>=5&&(!std::filesystem::exists(base/L"CEBenchmark-Godot.exe")||!std::filesystem::exists(base/L"CEBenchmark-Godot.pck"))))){MessageBoxW(wnd,L"The selected renderer's compiled engine assets are missing.",L"Cannot launch",MB_ICONERROR);return;}
  std::error_code ec;std::filesystem::create_directories(base/L"results",ec);if(ec){MessageBoxW(wnd,L"Cannot create results directory. Extract to a writable folder.",L"Cannot launch",MB_ICONERROR);return;}
  SYSTEMTIME time;GetLocalTime(&time);wchar_t name[110];swprintf(name,110,L"run-%04u%02u%02u-%02u%02u%02u-%03u.json",time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond,time.wMilliseconds);
  output=base/L"results"/name;logpath=output;logpath.replace_extension(L".log");progresspath=output;progresspath.replace_extension(L".progress");last_progress=GetTickCount64();progress_time={};last_stage=L"Starting process";timed_out=false;cancelled=false;
@@ -66,15 +66,15 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
   font=CreateFontW(-19,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
   big=CreateFontW(-32,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
   control(w,L"STATIC",L"City Evolution Benchmark",0,24,18,520,45,0,big);
-  control(w,L"STATIC",L"0.5 CINEMATIC  •  CE Native / Godot",0,26,65,520,30);
+  control(w,L"STATIC",L"0.6 CINEMATIC  •  CE Native / Godot",0,26,65,520,30);
   control(w,L"STATIC",L"Graphics API",0,28,115,220,27);
-  api=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,28,144,244,220,1);fill(api,std::array{L"DirectX 9 (SM 3.0)",L"DirectX 10 (SM 4.0)",L"DirectX 11 (SM 5.0)",L"DirectX 12 (Godot)",L"OpenGL (Godot)",L"Vulkan (Godot)"},2);
+  api=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,28,144,244,280,1);fill(api,std::array{L"DirectX 7 (fixed function)",L"DirectX 8 (fixed function)",L"DirectX 9 (SM 3.0)",L"DirectX 10 (SM 4.0)",L"DirectX 11 (SM 5.0)",L"DirectX 12 (Godot)",L"OpenGL (Godot)",L"Vulkan (Godot)"},4);
   control(w,L"STATIC",L"Quality preset",0,300,115,220,27);
   preset=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,300,144,244,140,2);fill(preset,std::array{L"Low",L"Medium",L"High"},1);
   control(w,L"STATIC",L"Resolution",0,28,197,220,27);
   res=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,28,226,244,210,3);fill(res,std::array{L"1280 × 720",L"1920 × 1080",L"2560 × 1440",L"3840 × 2160",L"1024 × 768",L"1600 × 900"},1);
   control(w,L"STATIC",L"Test suite",0,300,197,220,27);
-  test=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,300,226,244,180,4);fill(test,std::array{L"CPU + GPU (full suite)",L"GPU only",L"CPU only"},0);
+  test=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,300,226,244,240,4);fill(test,std::array{L"CPU + GPU (full suite)",L"GPU only",L"CPU only",L"Aurora Station only",L"Floating Cubes only"},0);
   control(w,L"STATIC",L"Display mode",0,28,277,220,27);
   display=control(w,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,28,307,244,150,7);fill(display,std::array{L"Windowed",L"Fullscreen"},1);
   control(w,L"STATIC",L"Environment label",0,300,277,244,27);
@@ -93,7 +93,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
    if(WaitForSingleObject(process,0)==WAIT_OBJECT_0){
     DWORD code=1;GetExitCodeProcess(process,&code);CloseHandle(process);process=nullptr;KillTimer(w,1);
     set(start,L"Run benchmark");auto p=output;p.replace_extension(L".html");bool exists=std::filesystem::exists(p);
-    EnableWindow(report,exists);set(status,code==0?L"Complete. Open results for scores, hardware load and frame pacing.":L"Run incomplete. Partial results and renderer log are available.");ShowWindow(w,SW_RESTORE);SetForegroundWindow(w);show_score(w,code);
+    EnableWindow(report,exists);set(status,code==0?L"Complete. Open results for scores, hardware load and frame pacing.":L"Run incomplete. Partial results and renderer log are available.");ShowWindow(w,SW_RESTORE);SetForegroundWindow(w);show_score(w,code);if(code==0&&exists)open_report(w);
    }else{
     std::error_code ec;auto stamp=std::filesystem::last_write_time(progresspath,ec);
     if(!ec&&stamp!=progress_time){progress_time=stamp;last_progress=GetTickCount64();last_stage=read_text(progresspath);set(status,(L"Running: "+last_stage+L"Esc or Cancel run to stop.").c_str());}

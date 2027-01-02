@@ -1,3 +1,18 @@
+# City Evolution Benchmark — Cinematic Hybrid 0.6 Alpha
+
+Current development: Windows-first cinematic benchmark using native Direct3D 7–11
+(experimental fixed-function DX7/8), and Godot for Direct3D 12, OpenGL and Vulkan.
+
+**[Current build guide and renderer profiles](cinematic/README.md)** ·
+**[Windows build and diagnostics](https://github.com/Levan7/city-evolution-benchmark/actions/workflows/cinematic-hybrid.yml)**
+
+Four original cinematic scenes, a separate floating-cubes feature test, CPU
+simulation, per-frame pacing, hardware telemetry and HTML/JSON/CSV reports.
+Hardware verification on real GPUs remains necessary. Do not compare scores across
+different API profiles or versions as equivalent rendering workloads.
+
+---
+
 # City Evolution Benchmark — 0.5 Cinematic Hybrid Alpha
 
 Development branch: [cinematic suite documentation](cinematic/README.md) · [Windows CI builds](https://github.com/Levan7/city-evolution-benchmark/actions/workflows/cinematic-hybrid.yml)
