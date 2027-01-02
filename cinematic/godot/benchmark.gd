@@ -20,6 +20,7 @@ var last_hud: int = 0
 var warmup: float = 5.0
 var duration: float = 25.0
 var chunks: int = 0
+var max_draw_calls: int = 0
 var measured_resolution: Vector2i
 var failed: bool = false
 var snow_fx: GPUParticles3D
@@ -287,6 +288,7 @@ func _process(_delta: float) -> void:
 	animate(p)
 	if measurement_ticks >= 0 and now > measurement_ticks and ms > 0:
 		frames.append(ms)
+		max_draw_calls = maxi(max_draw_calls, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
 	if now-last_hud>250000:
 		last_hud=now
 		hud.text = "%s  |  %s  |  %s\n%.1f FPS   %.2f ms  •  %s %d%%" % [TITLES[scene_id],driver,["LOW","MEDIUM","HIGH"][quality],1000/maxf(ms,.01),ms,"TEST" if measurement_ticks>=0 else "WARMUP",int(p*100)]
@@ -305,8 +307,14 @@ func _process(_delta: float) -> void:
 		out.store_line(driver)
 		out.store_line(RenderingServer.get_video_adapter_name())
 		out.store_line(RenderingServer.get_current_rendering_method())
-		out.store_line(str(chunks))
+		out.store_line(str(max_draw_calls))
 		out.store_line(str(DisplayServer.window_get_vsync_mode()))
 		for value in frames: out.store_line(str(value))
 		out.close()
+		# Capture only diagnostic runs, after timing has stopped.
+		if args.get("smoke", "0") == "1":
+			await RenderingServer.frame_post_draw
+			var image := get_viewport().get_texture().get_image()
+			if image != null and not image.is_empty():
+				image.save_png(str(args.get("out",""))+".png")
 		get_tree().quit(0)

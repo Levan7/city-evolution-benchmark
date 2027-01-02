@@ -81,6 +81,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Godot third-party notices missing' }
           "Source: https://github.com/Levan7/city-evolution-benchmark/tree/${{ github.sha }}" | Out-File -Encoding utf8 "$dir/licenses/SOURCE.txt"
           Compress-Archive -Path "$dir/*" -DestinationPath CityEvolution-Benchmark-0.5-Cinematic-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CityEvolution-Benchmark-0.5-Cinematic-Windows-x64
+          path: CityEvolution-Benchmark-0.5-Cinematic-Windows-x64.zip
+          if-no-files-found: error
       - name: Try all six APIs on hosted Windows (diagnostic only)
         shell: pwsh
         run: |
@@ -95,11 +100,6 @@ jobs:
             } catch { $_ | Out-File -Append "$diag/$api.err" }
           }
           Pop-Location
-      - uses: actions/upload-artifact@v4
-        with:
-          name: CityEvolution-Benchmark-0.5-Cinematic-Windows-x64
-          path: CityEvolution-Benchmark-0.5-Cinematic-Windows-x64.zip
-          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -31,7 +31,7 @@ measurement. The fixed scene geometry and camera functions are shared, but draw
 batching and lighting differ. Godot batches consecutive source ranges into
 locally indexed chunks of at most 60,000 vertices. The score report uses the
 geometric mean of the stage average FPS, percentiles, 1% low, raw frame intervals,
-and available hardware telemetry. The CPU simulation tests single and multi-core
+and available hardware telemetry. Diagnostic Godot runs capture an image after timing ends. The CPU simulation tests single and multi-core
 throughput independently of the renderer.
 
 Telemetry on Windows uses WDDM/PDH or NVIDIA NVML where available; Godot child

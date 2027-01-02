@@ -56,7 +56,7 @@ void gpu_tests(const Options& opt,Result& result){
   std::ifstream f(out);std::string actual,adapter,method,count,vsync,line;
   if(!std::getline(f,actual)||!std::getline(f,adapter)||!std::getline(f,method)||!std::getline(f,count)||!std::getline(f,vsync))throw std::runtime_error("Godot frame report missing");
   if(actual!=std::string(driver.begin(),driver.end())||method!=(opt.api=="gl"?"gl_compatibility":"forward_plus"))throw std::runtime_error("Unexpected Godot renderer");
-  result.actual_api=actual;result.adapter=adapter;if(adapter.empty()||adapter.find("llvmpipe")!=std::string::npos||adapter.find("Microsoft Basic")!=std::string::npos||adapter.find("SwiftShader")!=std::string::npos||(!opt.vsync&&vsync!="0"))result.diagnostic=true;
+  result.actual_api=actual;result.adapter=adapter;if(adapter.empty()||adapter.find("llvmpipe")!=std::string::npos||adapter.find("Microsoft Basic")!=std::string::npos||adapter.find("SwiftShader")!=std::string::npos||adapter.find("GDI Generic")!=std::string::npos||adapter.find("WARP")!=std::string::npos||adapter.find("Software")!=std::string::npos||(!opt.vsync&&vsync!="0"))result.diagnostic=true;
   sr.draws=std::stoull(count);while(std::getline(f,line)){double value=std::stod(line);if(!std::isfinite(value)||value<=0)throw std::runtime_error("Invalid Godot frame interval");sr.frames.push_back(value);}
   if(sr.frames.empty())throw std::runtime_error("No measured Godot frames");
   sr.telemetry_source=monitor.source();if(begin>=0){sr.telemetry=monitor.since(begin);sr.telemetry.erase(std::remove_if(sr.telemetry.begin(),sr.telemetry.end(),[&](auto t){return t.elapsed>end-begin;}),sr.telemetry.end());}
