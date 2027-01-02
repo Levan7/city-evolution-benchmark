@@ -150,7 +150,7 @@ jobs:
             stage=${entry%:*}; quality=${entry#*:}
             name="$PWD/gl-validation/$stage-$quality"
             /tmp/ce-scene-export assets/models.cebm "$stage" "$quality" /tmp/scene.bin
-            timeout 100s xvfb-run -a -s "-screen 0 1024x768x24" "$godot" --path cinematic/godot --rendering-method gl_compatibility --rendering-driver opengl3 --resolution 640x360 --disable-vsync -- --world=/tmp/scene.bin --out="$name.frames" --driver=opengl3 --stage="$stage" --quality="$quality" --width=640 --height=360 --vsync=0 --smoke=1 2>&1 | tee "$name.log"
+            timeout 100s xvfb-run -a -s "-screen 0 1024x768x24" "$godot" --path cinematic/godot --audio-driver Dummy --rendering-method gl_compatibility --rendering-driver opengl3 --resolution 640x360 --disable-vsync -- --world=/tmp/scene.bin --out="$name.frames" --driver=opengl3 --stage="$stage" --quality="$quality" --width=640 --height=360 --vsync=0 --smoke=1 2>&1 | tee "$name.log"
             if grep -E 'SCRIPT ERROR|^ERROR:|Shader compilation failed' "$name.log"; then exit 1; fi
             /usr/bin/python3 tests/verify_cinematic_gl.py "$name.frames"
           done

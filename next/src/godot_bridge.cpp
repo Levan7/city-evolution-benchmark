@@ -19,7 +19,8 @@ void gpu_tests(const Options& opt,Result& result){
  throw std::runtime_error("This hybrid launcher currently targets Windows; the Godot scene project can run natively on Linux.");
 #else
  auto exe=exe_directory()/L"CEBenchmark-Godot.exe";if(!std::filesystem::exists(exe))throw std::runtime_error("Missing Godot export executable");
- auto driver=opt.api=="dx12"?std::wstring(L"d3d12"):opt.api=="gl"?std::wstring(L"opengl3"):std::wstring(L"vulkan");
+ const std::string expected_driver=opt.api=="dx12"?"d3d12":opt.api=="gl"?"opengl3":"vulkan";
+ const std::wstring driver=opt.api=="dx12"?L"d3d12":opt.api=="gl"?L"opengl3":L"vulkan";
  const int quality=opt.preset=="low"?0:opt.preset=="medium"?1:2;
  result.engine=opt.api=="gl"?"Godot / Compatibility":"Godot / Forward+";
  auto folder=std::filesystem::absolute(opt.output);folder.replace_extension(".cinematic");std::filesystem::create_directories(folder);
@@ -30,7 +31,7 @@ void gpu_tests(const Options& opt,Result& result){
   std::error_code ec;std::filesystem::remove(out,ec);std::filesystem::remove(measure,ec);std::filesystem::remove(telemetry,ec);
   struct Cleanup{std::filesystem::path p;~Cleanup(){std::error_code e;std::filesystem::remove(p,e);}} cleanup{geometry};
   {auto world=make_cinematic_world(opt.assets/"models.cebm",stage,quality);export_cinematic_world(world,geometry);std::cout<<sr.name<<": "<<world.vertices.size()<<" vertices, "<<world.indices.size()/3<<" triangles\n";}
-  std::wstring command=quote(exe.wstring())+L" --rendering-driver "+driver+L" --rendering-method "+(opt.api=="gl"?L"gl_compatibility":L"forward_plus")+L" --resolution "+std::to_wstring(opt.width)+L"x"+std::to_wstring(opt.height);
+  std::wstring command=quote(exe.wstring())+L" --audio-driver Dummy --rendering-driver "+driver+L" --rendering-method "+(opt.api=="gl"?L"gl_compatibility":L"forward_plus")+L" --resolution "+std::to_wstring(opt.width)+L"x"+std::to_wstring(opt.height);
   command+=L" --log-file "+quote((folder/(std::to_wstring(stage)+L".godot.log")).wstring());
   if(opt.fullscreen)command+=L" --fullscreen";if(!opt.vsync)command+=L" --disable-vsync";
   command+=L" -- "+quote(L"--world="+geometry.wstring())+L" "+quote(L"--out="+out.wstring())+L" --driver="+driver+L" --stage="+std::to_wstring(stage)+L" --quality="+std::to_wstring(quality)+L" --width="+std::to_wstring(opt.width)+L" --height="+std::to_wstring(opt.height)+L" --vsync="+(opt.vsync?L"1":L"0")+L" --smoke="+(opt.smoke?L"1":L"0");
@@ -61,7 +62,7 @@ void gpu_tests(const Options& opt,Result& result){
   if(opt.smoke&&(!std::filesystem::exists(std::filesystem::path(out.wstring()+L".mid.png"))||!std::filesystem::exists(std::filesystem::path(out.wstring()+L".png"))))throw std::runtime_error("Missing rendered diagnostic frames in "+sr.name);
   std::ifstream f(out);std::string actual,adapter,method,count,vsync,line;
   if(!std::getline(f,actual)||!std::getline(f,adapter)||!std::getline(f,method)||!std::getline(f,count)||!std::getline(f,vsync))throw std::runtime_error("Godot frame report missing");
-  if(actual!=std::string(driver.begin(),driver.end())||method!=(opt.api=="gl"?"gl_compatibility":"forward_plus"))throw std::runtime_error("Unexpected Godot renderer");
+  if(actual!=expected_driver||method!=(opt.api=="gl"?"gl_compatibility":"forward_plus"))throw std::runtime_error("Unexpected Godot renderer");
   result.actual_api=actual;result.adapter=adapter;if(adapter.empty()||adapter.find("llvmpipe")!=std::string::npos||adapter.find("Microsoft Basic")!=std::string::npos||adapter.find("SwiftShader")!=std::string::npos||adapter.find("GDI Generic")!=std::string::npos||adapter.find("WARP")!=std::string::npos||adapter.find("Software")!=std::string::npos||(!opt.vsync&&vsync!="0"))result.diagnostic=true;
   sr.draws=std::stoull(count);while(std::getline(f,line)){double value=std::stod(line);if(!std::isfinite(value)||value<=0)throw std::runtime_error("Invalid Godot frame interval");sr.frames.push_back(value);}
   if(sr.frames.empty())throw std::runtime_error("No measured Godot frames");

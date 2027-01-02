@@ -41,7 +41,7 @@ void dx9_tests(const ce::Options& opt,Result& result){
  result.actual_api=api_name;result.adapter=renderer->info.adapter+" / "+renderer->info.driver;
  unsigned vendor=renderer->info.vendor,device=renderer->info.device;if(vendor==0x1414||vendor==0||device==0||(!opt.vsync&&!renderer->info.uncapped))result.diagnostic=true;
  write_results(opt,result);std::cout<<result.actual_api<<" | "<<result.adapter<<" | "<<world.vertices.size()<<" vertices | "<<world.draws.size()<<" draws"<<std::endl;
-  SceneResult sr;sr.name=cinematic_titles[stage];sr.draws=world.draws.size();
+  SceneResult sr;sr.name=cinematic_titles[stage];sr.draws=renderer->draw_count()?renderer->draw_count():world.draws.size();
   TelemetryMonitor monitor(vendor,device,true);double start_measure=-1;
   const double warmup=opt.smoke?.4:5.,duration=opt.smoke?1.2:25.;
   auto start=Clock::now(),last=start;double elapsed=0,ms=0,avg=0,overlay_at=-1,heartbeat_at=-2;std::string pacing;

@@ -50,10 +50,11 @@ public:
   }
   D3DVIEWPORT7 viewport{0,0,DWORD(o.width),DWORD(o.height),0,1};CE_LEGACY_HR(dev->SetViewport(&viewport));
   state(D3DRENDERSTATE_CULLMODE,D3DCULL_NONE);state(D3DRENDERSTATE_ZENABLE,TRUE);state(D3DRENDERSTATE_ZWRITEENABLE,TRUE);state(D3DRENDERSTATE_LIGHTING,TRUE);state(D3DRENDERSTATE_COLORVERTEX,TRUE);state(D3DRENDERSTATE_DIFFUSEMATERIALSOURCE,D3DMCS_COLOR1);state(D3DRENDERSTATE_AMBIENTMATERIALSOURCE,D3DMCS_COLOR1);
-  D3DMATERIAL7 material{};material.diffuse=material.ambient={1,1,1,1};CE_LEGACY_HR(dev->SetMaterial(&material));
+  D3DMATERIAL7 material{};static_assert(sizeof(D3DMATERIAL7)==68);const float white[8]={1,1,1,1,1,1,1,1};std::memcpy(&material,white,sizeof white);CE_LEGACY_HR(dev->SetMaterial(&material));
   CE_LEGACY_HR(dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1));CE_LEGACY_HR(dev->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_DIFFUSE));CE_LEGACY_HR(dev->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_DISABLE));
   state(D3DRENDERSTATE_FOGVERTEXMODE,D3DFOG_LINEAR);state(D3DRENDERSTATE_FOGTABLEMODE,D3DFOG_NONE);
  }
+ uint64_t draw_count()const override{return meshes.size()+1;}
  void set_overlay(const std::string& text)override{hud.set(text,info.width);}
  void render(const Frame& f)override{
   auto& c=f.data;auto v=view(f),p=projection(f);CE_LEGACY_HR(dev->SetTransform(D3DTRANSFORMSTATE_VIEW,&v));CE_LEGACY_HR(dev->SetTransform(D3DTRANSFORMSTATE_PROJECTION,&p));

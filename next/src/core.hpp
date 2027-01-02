@@ -113,7 +113,7 @@ inline void telemetry_report(std::ostream& j,std::ostream& h,std::ostream& t,con
 }
 inline void write_results(const Options& opt,const Result& r){
  double cpu_score=-1;
- if(!opt.smoke&&r.complete&&!r.diagnostic&&!opt.vsync&&r.cpu.size()==2&&r.cpu[0].checksum==r.cpu[1].checksum){
+ if(!opt.smoke&&r.cpu.size()==2&&r.cpu[0].checksum==r.cpu[1].checksum){
   auto rate=[](const CpuRun& a){return double(a.particles)*a.steps/a.seconds/1e6;};
   cpu_score=10*std::sqrt(rate(r.cpu[0])*rate(r.cpu[1]));
  }

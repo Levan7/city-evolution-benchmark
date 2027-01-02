@@ -49,6 +49,7 @@ public:
   CE_LEGACY_HR(dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1));CE_LEGACY_HR(dev->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_DIFFUSE));CE_LEGACY_HR(dev->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_DISABLE));
   state(D3DRS_FOGVERTEXMODE,D3DFOG_LINEAR);state(D3DRS_FOGTABLEMODE,D3DFOG_NONE);
  }
+ uint64_t draw_count()const override{return meshes.size()+1;}
  void set_overlay(const std::string& t)override{hud.set(t,info.width);}
  void render(const Frame& f)override{
   auto& c=f.data;auto v=view(f),p=projection(f);CE_LEGACY_HR(dev->SetTransform(D3DTS_VIEW,&v));CE_LEGACY_HR(dev->SetTransform(D3DTS_PROJECTION,&p));

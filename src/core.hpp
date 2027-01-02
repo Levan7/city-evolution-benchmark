@@ -33,6 +33,7 @@ public:
  virtual void render(const Frame& f)=0;
  virtual void finish()=0;
  virtual void set_overlay(const std::string&){}
+ virtual uint64_t draw_count()const{return 0;}
  virtual void capture_next(const std::filesystem::path&){throw std::runtime_error("Image capture is only available in the OpenGL diagnostic mode");}
 };
 std::unique_ptr<Renderer> make_gl(void* window,const Options&,const World&);
