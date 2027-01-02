@@ -229,7 +229,13 @@ World make_cinematic_world(const std::filesystem::path& path,int scene,int quali
   for(int z=-half+2;z<half-2;z+=step)for(int x=-half+2;x<half-2;x+=step){
    uint32_t r=h(x+scene*123,z);if(r%100> (quality==2?84:72))continue;
    float xf=x+float(r%31)/31.f*1.2f,zf=z+float((r>>8)%31)/31.f*1.2f;
-   if(scene==0&&(std::abs(xf)<11&&std::abs(zf-13)<13||std::abs(xf)<10&&zf<6&&zf> -24))continue;
+   if(scene==0){
+    // Keep the actual camera sweep free of trees even at the densest preset.
+    // Model bounds at final approach could otherwise engulf the camera.
+    float camera_x=-13.f+(zf+25.f)*25.f/32.f;
+    bool camera_clear=zf>-30.f&&zf<13.f&&std::abs(xf-camera_x)<5.2f;
+    if(camera_clear||(std::abs(xf)<11&&std::abs(zf-13)<13)||(std::abs(xf)<10&&zf<6&&zf>-24))continue;
+   }
    if(scene==1&&std::abs(xf-2.f*std::sin(zf*.10f))<3.4f)continue;
    put(43+r%3,0,xf,zf,3.6f+float(r%43)*.071f,float(r%360)*pi/180.f);
   }

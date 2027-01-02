@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Validate real on-screen GL diagnostic output, not headless import or GPU speed."""
 import math
+import base64
+import io
 from pathlib import Path
 import sys
 from PIL import Image, ImageStat, ImageChops
@@ -15,10 +17,22 @@ assert len(samples) >= 5 and all(math.isfinite(x) and x > 0 for x in samples), "
 def image(suffix):
     im = Image.open(str(report) + suffix).convert("RGB")
     assert im.size == (640, 360), im.size
+    # Log a compact preview only for the new scene or a failed check so a
+    # reviewer can inspect rendering without downloading the whole artifact.
+    original = im.copy()
     # Exclude HUD; require detail/contrast across the visible scene.
     im = im.crop((0, 132, 640, 360))
-    assert max(ImageStat.Stat(im).stddev) > 7, "Blank or nearly flat render"
-    assert len(im.getcolors(640 * 360)) > 128, "Insufficient color variation"
+    count = len(im.getcolors(640 * 360))
+    spread = max(ImageStat.Stat(im).stddev)
+    print(f"{report.name}{suffix}: {count} distinct colors; maximum channel standard deviation {spread:.2f}")
+    if report.name.startswith("3-") or count <= 128 or spread <= 7:
+        original.thumbnail((320, 180))
+        buf = io.BytesIO()
+        original.save(buf, "JPEG", quality=55)
+        print("CE_RENDER_PREVIEW=" + base64.b64encode(buf.getvalue()).decode())
+
+    assert spread > 7, "Blank or nearly flat render"
+    assert count > 128, "Insufficient color variation"
     return im
 
 mid = image(".mid.png")
