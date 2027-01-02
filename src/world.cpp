@@ -300,3 +300,26 @@ void export_cinematic_world(const World&w,const std::filesystem::path& path){
  }
  if(!f)throw std::runtime_error("Cinematic geometry write failed");
 }
+
+// Native-only snow geometry: four independently falling, deterministic layers.
+// Godot retains its own GPU particle effect; these never enter its scene export.
+void append_native_snow(World& w,int scene,int quality){
+ if(scene!=0&&scene!=3)return;
+ const int count=quality==0?600:quality==1?1200:2400;
+ for(int band=0;band<4;++band){
+  uint32_t first=uint32_t(w.indices.size());
+  for(int i=0;i<count/4;++i){
+   uint32_t seed=h(i+band*1409,scene+733);
+   float x=-18.f+float(seed%3601)*.01f,z=-35.f+float((seed>>12)%6501)*.01f;
+   float y=cinematic_height(scene,x,z)+2.f+float(h(i,band+139)%1600)*.01f;
+   float r=.028f+float((seed>>6)%17)*.002f;
+   Vec c{x,y,z};float tag=2.f*(6+band)+.77f;
+   // Two vertical crossed triangles (no alpha sorting or camera facing).
+   auto v=[&](Vec p,Vec n){return Vertex{c+p,n,.93f,.96f,1.f,tag};};
+   uint32_t base=uint32_t(w.vertices.size());
+   w.vertices.insert(w.vertices.end(),{v({-r,0,0},{0,0,1}),v({r,0,0},{0,0,1}),v({0,r*1.55f,0},{0,0,1}),v({0,0,-r},{1,0,0}),v({0,0,r},{1,0,0}),v({0,r*1.55f,0},{1,0,0})});
+   w.indices.insert(w.indices.end(),{base,base+1,base+2,base+3,base+4,base+5});
+  }
+  draw(w,first);
+ }
+}

@@ -1,9 +1,17 @@
 #include "../src/core.hpp"
+#include "../src/legacy_material.hpp"
 static std::string read(const std::filesystem::path& path){
  std::ifstream f(path);return std::string(std::istreambuf_iterator<char>(f),{});
 }
 int main(){
  if(ce::self_test())return 1;
+ using namespace legacy_material;
+ Vertex stone{{0,1,0},{0,0,1},.5f,.5f,.5f,.84f},tree{{0,1,0},{0,0,1},.2f,.5f,.2f,.16f},ground{{0,1,0},{0,1,0},.3f,.4f,.3f,.94f};
+ if(kind(stone,0)!=Masonry||kind(tree,0)!=Needles||kind(ground,0)!=Snow||kind(ground,1)!=Ground||snow_cover(ground,0)<.9f||snow_cover(tree,0)!=0)return 9;
+ auto tex=texture(Masonry);auto limits=std::minmax_element(tex.begin(),tex.end());if(*limits.first==*limits.second||texture(Plain)[0]!=0xffffffffu)return 10;
+ World winter;append_native_snow(winter,0,2);if(winter.vertices.size()!=2400*6||winter.draws.size()!=4||winter.indices.size()!=winter.vertices.size())return 11;
+ World summer;append_native_snow(summer,1,2);if(!summer.vertices.empty())return 12;
+
  ce::TelemetrySample a,b,c;a.cpu=20;b.cpu=80;c.cpu=-1;
  auto m=ce::summarize({a,b,c},&ce::TelemetrySample::cpu);
  if(m.count!=2||m.average!=50||m.peak!=80)return 2;

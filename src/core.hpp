@@ -50,3 +50,4 @@ struct CinematicCamera {Vec eye,target,sun,sky;float day,night,snow,fog;};
 CinematicCamera cinematic_camera(int scene,double progress);
 Frame cinematic_frame(int scene,double progress,float aspect,int quality);
 void export_cinematic_world(const World&,const std::filesystem::path&);
+void append_native_snow(World&,int scene,int quality);

@@ -22,6 +22,7 @@ void dx9_tests(const ce::Options& opt,Result& result){
  for(int stage:selected_stages(opt)){
  heartbeat(opt,std::string("Loading ")+cinematic_titles[stage]);
  auto world=make_cinematic_world(opt.assets/"models.cebm",stage,quality);
+ append_native_snow(world,stage,quality);
 #ifndef CE_LEGACY32
  // Single material/shader and shared vertex/index buffers: combine contiguous
  // ranges to benchmark GPU rendering rather than thousands of redundant calls.

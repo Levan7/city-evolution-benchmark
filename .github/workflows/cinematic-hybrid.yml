@@ -55,6 +55,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Malformed checkpoint result' }
           python -m json.tool hybrid-build/test-results/result.json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Malformed test result' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-warp-render-validation
+          path: hybrid-build/*.ppm
+          if-no-files-found: ignore
       - name: Validate every scene and preset, export native Godot build
         shell: pwsh
         run: |
@@ -95,11 +101,11 @@ jobs:
           curl.exe -fL --retry 2 https://raw.githubusercontent.com/godotengine/godot/4.8-stable/COPYRIGHT.txt -o "$dir/licenses/Godot-third-party.txt"
           if ($LASTEXITCODE -ne 0) { throw 'Godot third-party notices missing' }
           "Source: https://github.com/Levan7/city-evolution-benchmark/tree/${{ github.sha }}" | Out-File -Encoding utf8 "$dir/licenses/SOURCE.txt"
-          Compress-Archive -Path "$dir/*" -DestinationPath CityEvolution-Benchmark-0.6-Cinematic-Windows-x64.zip
+          Compress-Archive -Path "$dir/*" -DestinationPath CityEvolution-Benchmark-0.6.1-Cinematic-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: CityEvolution-Benchmark-0.6-Cinematic-Windows-x64
-          path: CityEvolution-Benchmark-0.6-Cinematic-Windows-x64.zip
+          name: CityEvolution-Benchmark-0.6.1-Cinematic-Windows-x64
+          path: CityEvolution-Benchmark-0.6.1-Cinematic-Windows-x64.zip
           if-no-files-found: error
       - name: Try all eight APIs on hosted Windows (diagnostic only)
         shell: pwsh

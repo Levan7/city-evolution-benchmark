@@ -1,4 +1,4 @@
-# City Evolution Benchmark — Cinematic Hybrid 0.6 Alpha
+# City Evolution Benchmark — Cinematic Hybrid 0.6.1 Alpha
 
 Current development: Windows-first cinematic benchmark using native Direct3D 7–11
 (experimental fixed-function DX7/8), and Godot for Direct3D 12, OpenGL and Vulkan.
@@ -27,9 +27,9 @@ different API profiles or versions as equivalent rendering workloads.
 No API translation runtime is bundled. Windows and the same Windows executable
 under Wine provide the intended comparison.
 
-### Use the current 0.6 build
+### Use the current 0.6.1 build
 
-Download the **CityEvolution-Benchmark-0.6-Cinematic-Windows-x64** artifact from
+Download the **CityEvolution-Benchmark-0.6.1-Cinematic-Windows-x64** artifact from
 the current [Cinematic Hybrid workflow](https://github.com/Levan7/city-evolution-benchmark/actions/workflows/cinematic-hybrid.yml).
 Extract the full ZIP (including the legacy/ directory) and open
 CEBenchmark-Launcher.exe. The previous 0.5 and older native/HARFANG builds are

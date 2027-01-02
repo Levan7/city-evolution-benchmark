@@ -2,6 +2,7 @@
 #include "core.hpp"
 #if defined(_WIN32) && !defined(CE_LEGACY32)
 void validate_dx_shaders();
+void validate_dx_rendering(const std::filesystem::path&);
 #endif
 #if defined(_WIN64)
 #include <windows.h>
@@ -32,8 +33,10 @@ int main(int argc,char** argv){
   auto o=ce::parse(argc,argv);if(o.selftest)return ce::self_test();
   if(o.camera_test)return ce::camera_regression();
 #if defined(_WIN32) && !defined(CE_LEGACY32)
+  if(o.render_test){::validate_dx_rendering(o.assets);std::cout<<"PASS: SM4 HDR and SM5 real WARP material and winter rendering\n";return 0;}
   if(o.shader_test){::validate_dx_shaders();std::cout<<"PASS: native SM3, SM4 and SM5 shader compilation\n";return 0;}
 #endif
+  if(o.render_test||o.shader_test)throw std::runtime_error("Native shader diagnostics require 64-bit Windows");
   if(o.list){
 #if defined(CE_LEGACY32)
   std::cout<<"dx7 dx8\n";

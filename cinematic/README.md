@@ -1,4 +1,4 @@
-# City Evolution Benchmark 0.6 — Cinematic Hybrid Alpha
+# City Evolution Benchmark 0.6.1 — Cinematic Hybrid Alpha
 
 Original benchmark built around City Evolution's own assets and environments. This
 is a development preview, not a validated release or a recreation of any commercial benchmark.
@@ -24,7 +24,7 @@ CPU runs using these profiles are also 32-bit and reported as such. They call th
 Direct3D7 T&L HAL and Direct3D8 HAL interfaces respectively. No bundled
 compatibility wrapper, software rasterizer or API substitution. Their separate
 fixed-function profile uses hardware transform and lighting, directional lighting,
-vertex fog, snow-tinted geometry, static GPU vertex buffers and 16-bit indexed
+vertex fog, native repeating material textures (stone, needles, bark, snow, ground and metal), snow-tinted geometry, animated falling-snow triangles, static GPU vertex buffers and 16-bit indexed
 batches, with an in-scene HUD. DX8 requires exclusive fullscreen to request an
 uncapped scored run; windowed DX8 is diagnostic. DX7 uses a clipped primary
 surface blit. Modern Windows and Wine may internally implement these APIs with
@@ -41,8 +41,7 @@ Forward+ ambient occlusion/glow. Volumetric fog is disabled because of
 reported block artifacts; depth fog is retained. Snow now uses tiny solid
 flakes rather than opaque quad billboards. A moving firefly adds local light in
 the forest. Compatibility cannot run the same Forward+ effects. Native shadow mapping and volumetric scattering are not yet
-implemented in the legacy branch. The legacy snow treatment uses material shading,
-not the Godot particle system.
+implemented in the legacy branch. Direct3D 7–11 render animated snow triangles independently of the Godot particle system. The native SM3/4/5 material masks restrict masonry to stone and building surfaces, and preserve snow coverage before bump lighting. SM4/5 use the same complete vertex/pixel signature to prevent register-offset color corruption. Mandatory CI uses WARP to test both shader profiles and SM4 HDR postprocessing with read-back pixels; this is a software visual regression, not a GPU speed test. The launcher opens a dedicated native score window automatically, with a detailed report button and copyable measurements.
 
 These are **different renderer profiles**, not identical rendering feature sets:
 compare Windows vs Wine using the same API, exact build, preset, physical GPU,
@@ -73,5 +72,5 @@ g++ -std=c++17 -O2 cinematic/export.cpp src/world.cpp -o ce-scene-export
 godot --path cinematic/godot --rendering-method gl_compatibility --rendering-driver opengl3 --resolution 1280x720 -- --world=/tmp/winter.scene --out=/tmp/winter.frames --driver=opengl3 --stage=0 --quality=0
 ```
 Use `--headless` and `--validate=1` to validate geometry only (not GPU performance).
-A native Linux launcher and a common feature-equivalent comparison mode are future work. Scores from 0.5 and 0.6 are not directly comparable because 0.6 adds a fourth scene.
+A native Linux launcher and a common feature-equivalent comparison mode are future work. Scores from 0.5, 0.6 and 0.6.1 are not directly comparable because the scene/material workloads changed.
 Hardware testing on Windows/GTX 1050 Ti and Wine is required before release.

@@ -2,7 +2,7 @@
 #pragma once
 // Only included by the separate Direct3D 7 and Direct3D 8 translation units.
 // The SDK declarations are headers only; the runtime is the OS API DLL.
-#include "../../src/core.hpp"
+#include "legacy_material.hpp"
 #include "../../src/sdl.hpp"
 #include <SDL_syswm.h>
 #include <wrl/client.h>
@@ -23,24 +23,42 @@ struct Module {
 inline HWND window_handle(void* w){SDL_SysWMinfo i{};SDL_VERSION(&i.version);if(!SDL_GetWindowWMInfo(static_cast<SDL_Window*>(w),&i)||i.subsystem!=SDL_SYSWM_WINDOWS)throw std::runtime_error("Win32 window unavailable");return i.info.win.window;}
 inline DWORD rgb(float r,float g,float b){auto c=[](float v){return DWORD(std::clamp(v,0.f,1.f)*255.f+.5f);};return 0xff000000u|(c(r)<<16)|(c(g)<<8)|c(b);}
 inline DWORD bits(float f){DWORD d;std::memcpy(&d,&f,4);return d;}
-struct V {Vec p,n;DWORD color;};
-static_assert(sizeof(V)==28);
-struct Batch {int tag;std::vector<V> vertices;std::vector<WORD> indices;};
+struct V {Vec p,n;DWORD color;float u,v;};
+static_assert(sizeof(V)==36);
+struct Batch {int tag;legacy_material::Kind material;std::vector<V> vertices;std::vector<WORD> indices;};
 inline std::vector<Batch> batches(const World& w,int stage){
+ using namespace legacy_material;
  std::vector<Batch> result;
+ // Group by animation and texture, then remap only referenced vertices.
+ // Every batch respects the 16-bit local index limit.
+ std::array<std::array<int,Count>,10> current{};for(auto& row:current)row.fill(-1);
  for(auto r:w.draws){
   auto i=w.indices.begin()+r.first,j=i+r.count;auto mm=std::minmax_element(i,j);uint32_t lo=*mm.first,hi=*mm.second+1;
   if(hi-lo>60000)throw std::runtime_error("Legacy 16-bit mesh limit exceeded");
-  int tag=int(w.vertices[lo].a/2);
-  for(uint32_t k=lo;k<hi;k++)if(int(w.vertices[k].a/2)!=tag)throw std::runtime_error("Mixed animation tags in fixed-function draw");
-  if(result.empty()||result.back().tag!=tag||result.back().vertices.size()+hi-lo>60000||result.back().indices.size()+r.count>180000)result.push_back({tag,{},{}});
-  auto& b=result.back();auto base=b.vertices.size();
-  for(uint32_t k=lo;k<hi;k++){
-   auto v=w.vertices[k];float snow=(stage==0||stage==3)?std::clamp((v.n.y-.18f)/.67f,0.f,1.f)*.8f:0;
-   if(std::abs(std::fmod(v.a,2.f)-.25f)<.04f)snow*=.18f;
-   b.vertices.push_back({v.p,v.n,rgb(v.r*(1-snow)+.80f*snow,v.g*(1-snow)+.86f*snow,v.b*(1-snow)+.91f*snow)});
+  int tag=int(w.vertices[lo].a/2);if(tag<0||tag>=10)throw std::runtime_error("Invalid legacy animation tag");
+  std::array<std::vector<WORD>,Count> remap;
+  std::array<int,Count> active;active.fill(-1);
+  for(;i!=j;i+=3){
+   auto m=kind(w.vertices[*i],stage);
+   if(active[m]<0){
+    int& slot=current[tag][m];
+    if(slot<0||result[slot].vertices.size()+hi-lo>60000||result[slot].indices.size()+r.count>180000){
+     slot=int(result.size());result.push_back({tag,m,{},{}});
+    }
+    active[m]=slot;remap[m].assign(hi-lo,WORD(0xffff));
+   }
+   auto& b=result[active[m]];
+   for(int k=0;k<3;++k){
+    uint32_t idx=i[k];auto& local=remap[m][idx-lo];
+    if(local==0xffff){
+     const auto& v=w.vertices[idx];if(int(v.a/2)!=tag)throw std::runtime_error("Mixed animation tags");
+     float snow=snow_cover(v,stage);auto uv0=uv(v,m);
+     float r=v.r*(1-snow)+.88f*snow,g=v.g*(1-snow)+.93f*snow,blue=v.b*(1-snow)+.98f*snow;
+     local=WORD(b.vertices.size());b.vertices.push_back({v.p,v.n,rgb(r,g,blue),uv0[0],uv0[1]});
+    }
+    b.indices.push_back(local);
+   }
   }
-  for(;i!=j;++i)b.indices.push_back(WORD(base+*i-lo));
  }
  return result;
 }
@@ -62,6 +80,7 @@ inline D3DMATRIX transform(int tag,const Frame& f){auto m=identity();float t=f.d
  if(tag==3)m._43=.52f*std::sin(t*.5f);
  if(tag==4)m._42=.42f*std::sin(t*1.2f);
  if(tag==5){float p=std::clamp(t/25.f,0.f,1.f);m._41=1.4f*std::sin(p*10.6814f);m._42=3.1f+.6f*std::sin(p*14.4513f);m._43=-17+39*p;}
+ if(tag>=6&&tag<=9){float phase=t*.11f+(tag-6)*.25f;m._42=-(phase-std::floor(phase))*9;m._41=.65f*std::sin(t*.7f+tag);}
  return m;
 }
 // GDI rasterizes only glyphs on HUD updates; colored triangle spans are drawn through D3D.

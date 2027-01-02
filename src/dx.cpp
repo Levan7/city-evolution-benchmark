@@ -7,6 +7,9 @@
 #include <d3d12.h>
 #include <dxgi1_5.h>
 #include <d3dcompiler.h>
+#include <d3d11shader.h>
+#include <fstream>
+#include <iostream>
 #include <wrl/client.h>
 #include "core.hpp"
 #include "sdl.hpp"
@@ -258,10 +261,95 @@ public:
  void finish()override{wait(signal());}
 };
 }
+// Verify shader stage linkage by actual compiled register indices. A PS signature
+// that omits SV_POSITION can shift all TEXCOORDs even though both stages compile.
+static void validate_linkage(ID3DBlob* vertex,ID3DBlob* pixel){
+ ComPtr<ID3D11ShaderReflection> v,p;
+ HR(D3DReflect(vertex->GetBufferPointer(),vertex->GetBufferSize(),IID_PPV_ARGS(&v)));
+ HR(D3DReflect(pixel->GetBufferPointer(),pixel->GetBufferSize(),IID_PPV_ARGS(&p)));
+ D3D11_SHADER_DESC vd{},pd{};HR(v->GetDesc(&vd));HR(p->GetDesc(&pd));
+ for(UINT i=0;i<pd.InputParameters;i++){
+  D3D11_SIGNATURE_PARAMETER_DESC in{};HR(p->GetInputParameterDesc(i,&in));
+  bool matched=false;
+  for(UINT j=0;j<vd.OutputParameters;j++){
+   D3D11_SIGNATURE_PARAMETER_DESC out{};HR(v->GetOutputParameterDesc(j,&out));
+   if(std::strcmp(in.SemanticName,out.SemanticName)==0&&in.SemanticIndex==out.SemanticIndex&&in.Register==out.Register&&(in.Mask&out.Mask)==in.Mask&&in.ComponentType==out.ComponentType){matched=true;break;}
+  }
+  if(!matched)throw std::runtime_error(std::string("Vertex/pixel signature mismatch: ")+in.SemanticName+std::to_string(in.SemanticIndex));
+ }
+}
+// Mandatory software-device diagnostic. Uses the production shader bytecode and
+// input layout, no visible HWND or hardware fallback in any scored run.
+static std::vector<uint8_t> warp_image(const World& world,const Frame& frame,bool sm4,UINT width,UINT height){
+ ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> context;D3D_FEATURE_LEVEL requested=sm4?D3D_FEATURE_LEVEL_10_0:D3D_FEATURE_LEVEL_11_0,actual{};
+ HR(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,&requested,1,D3D11_SDK_VERSION,&device,&actual,&context));
+ auto vc=compile("VS",sm4?"vs_4_0":"vs_5_0",false,sm4,!sm4),pc=compile("PS",sm4?"ps_4_0":"ps_5_0",false,sm4,!sm4);
+ validate_linkage(vc.Get(),pc.Get());
+ ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;ComPtr<ID3D11InputLayout> input;
+ HR(device->CreateVertexShader(vc->GetBufferPointer(),vc->GetBufferSize(),nullptr,&vs));HR(device->CreatePixelShader(pc->GetBufferPointer(),pc->GetBufferSize(),nullptr,&ps));
+ D3D11_INPUT_ELEMENT_DESC e[]={{"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},{"NORMAL",0,DXGI_FORMAT_R32G32B32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0},{"TEXCOORD",0,DXGI_FORMAT_R32G32B32A32_FLOAT,0,24,D3D11_INPUT_PER_VERTEX_DATA,0}};
+ HR(device->CreateInputLayout(e,3,vc->GetBufferPointer(),vc->GetBufferSize(),&input));
+ auto buffer=[&](UINT bytes,UINT bind,const void* data){ComPtr<ID3D11Buffer> b;D3D11_BUFFER_DESC d{};d.ByteWidth=bytes;d.BindFlags=bind;d.Usage=D3D11_USAGE_IMMUTABLE;D3D11_SUBRESOURCE_DATA s{};s.pSysMem=data;HR(device->CreateBuffer(&d,&s,&b));return b;};
+ auto vb=buffer(UINT(world.vertices.size()*sizeof(Vertex)),D3D11_BIND_VERTEX_BUFFER,world.vertices.data()),ib=buffer(UINT(world.indices.size()*4),D3D11_BIND_INDEX_BUFFER,world.indices.data()),cb=buffer(sizeof(Frame),D3D11_BIND_CONSTANT_BUFFER,frame.data.data());
+ D3D11_TEXTURE2D_DESC td{};td.Width=width;td.Height=height;td.MipLevels=1;td.ArraySize=1;td.Format=DXGI_FORMAT_R8G8B8A8_UNORM;td.SampleDesc.Count=1;td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_RENDER_TARGET;
+ ComPtr<ID3D11Texture2D> color,z,hdr;ComPtr<ID3D11RenderTargetView> output,target;ComPtr<ID3D11DepthStencilView> depth;ComPtr<ID3D11ShaderResourceView> hdr_srv;
+ HR(device->CreateTexture2D(&td,nullptr,&color));HR(device->CreateRenderTargetView(color.Get(),nullptr,&output));
+ if(sm4){td.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;td.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;HR(device->CreateTexture2D(&td,nullptr,&hdr));HR(device->CreateRenderTargetView(hdr.Get(),nullptr,&target));HR(device->CreateShaderResourceView(hdr.Get(),nullptr,&hdr_srv));}else target=output;
+ td.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;td.BindFlags=D3D11_BIND_DEPTH_STENCIL;HR(device->CreateTexture2D(&td,nullptr,&z));HR(device->CreateDepthStencilView(z.Get(),nullptr,&depth));
+ D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;ComPtr<ID3D11RasterizerState> raster;HR(device->CreateRasterizerState(&rd,&raster));
+ context->RSSetState(raster.Get());D3D11_VIEWPORT viewport{0,0,float(width),float(height),0,1};context->RSSetViewports(1,&viewport);
+ ID3D11RenderTargetView* rt=target.Get();context->OMSetRenderTargets(1,&rt,depth.Get());
+ float clear[]={frame.data[20],frame.data[21],frame.data[22],1};context->ClearRenderTargetView(rt,clear);context->ClearDepthStencilView(depth.Get(),D3D11_CLEAR_DEPTH,1,0);
+ UINT stride=sizeof(Vertex),offset=0;ID3D11Buffer* b=vb.Get();context->IASetVertexBuffers(0,1,&b,&stride,&offset);context->IASetIndexBuffer(ib.Get(),DXGI_FORMAT_R32_UINT,0);context->IASetInputLayout(input.Get());context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+ context->VSSetShader(vs.Get(),nullptr,0);context->PSSetShader(ps.Get(),nullptr,0);b=cb.Get();context->VSSetConstantBuffers(0,1,&b);context->PSSetConstantBuffers(0,1,&b);
+ context->DrawIndexed(UINT(world.indices.size()),0,0);
+ if(sm4){
+  auto a=compile("PostVS","vs_4_0",false,true),p=compile("PostPS","ps_4_0",false,true);
+  ComPtr<ID3D11VertexShader> pv;ComPtr<ID3D11PixelShader> pp;
+  HR(device->CreateVertexShader(a->GetBufferPointer(),a->GetBufferSize(),nullptr,&pv));HR(device->CreatePixelShader(p->GetBufferPointer(),p->GetBufferSize(),nullptr,&pp));validate_linkage(a.Get(),p.Get());
+  D3D11_SAMPLER_DESC sd{};sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;sd.ComparisonFunc=D3D11_COMPARISON_ALWAYS;sd.MaxLOD=D3D11_FLOAT32_MAX;sd.MaxAnisotropy=1;
+  ComPtr<ID3D11SamplerState> sampler;HR(device->CreateSamplerState(&sd,&sampler));ID3D11SamplerState* sp=sampler.Get();
+  rt=output.Get();context->OMSetRenderTargets(1,&rt,nullptr);context->IASetInputLayout(nullptr);context->VSSetShader(pv.Get(),nullptr,0);context->PSSetShader(pp.Get(),nullptr,0);
+  ID3D11ShaderResourceView* srv=hdr_srv.Get();context->PSSetShaderResources(0,1,&srv);context->PSSetSamplers(0,1,&sp);context->Draw(3,0);srv=nullptr;context->PSSetShaderResources(0,1,&srv);
+ }
+ td.Format=DXGI_FORMAT_R8G8B8A8_UNORM;td.BindFlags=0;td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;ComPtr<ID3D11Texture2D> staging;HR(device->CreateTexture2D(&td,nullptr,&staging));
+ context->OMSetRenderTargets(0,nullptr,nullptr);context->CopyResource(staging.Get(),color.Get());D3D11_MAPPED_SUBRESOURCE data{};HR(context->Map(staging.Get(),0,D3D11_MAP_READ,0,&data));
+ std::vector<uint8_t> pixels(size_t(width)*height*4);for(UINT y=0;y<height;++y)std::memcpy(pixels.data()+size_t(y)*width*4,static_cast<const char*>(data.pData)+size_t(y)*data.RowPitch,width*4);context->Unmap(staging.Get(),0);return pixels;
+}
+static void save_warp_ppm(const std::filesystem::path& path,const std::vector<uint8_t>& pixels,UINT w,UINT h){
+ std::ofstream stream(path,std::ios::binary);stream<<"P6\n"<<w<<" "<<h<<"\n255\n";for(size_t i=0;i<pixels.size();i+=4)stream.write(reinterpret_cast<const char*>(pixels.data()+i),3);if(!stream)throw std::runtime_error("Cannot write WARP preview");
+}
+void validate_dx_rendering(const std::filesystem::path& assets){
+ constexpr UINT w=640,h=360;
+ World probe;
+ auto panel=[&](float x,float y,float alpha,Vec n,Vec color){
+  uint32_t base=uint32_t(probe.vertices.size());
+  for(Vec p:{Vec{x,-.8f,0},Vec{y,-.8f,0},Vec{y,.8f,0},Vec{x,.8f,0}})probe.vertices.push_back({p,n,color.x,color.y,color.z,alpha});
+  probe.indices.insert(probe.indices.end(),{base,base+1,base+2,base,base+2,base+3});
+ };
+ panel(-.95f,-.35f,.94f,{0,1,0},{.30f,.32f,.34f});
+ panel(-.30f,.30f,.16f,{0,0,1},{.15f,.50f,.18f});
+ panel(.35f,.95f,.84f,{0,0,1},{.50f,.50f,.50f});
+ Frame f;f.data={1,0,0,0,0,1,0,0,0,0,0,.5f,0,0,0,1,0,.7071f,.7071f,1,.30f,.40f,.50f,0,0,0,5,0,1,0,2,0};
+ auto scene=make_cinematic_world(assets/"models.cebm",0,0);append_native_snow(scene,0,0);
+ for(bool sm4:{true,false}){
+  auto image=warp_image(probe,f,sm4,w,h);
+  auto region=[&](UINT x0,UINT x1){std::array<double,3> sum{};int lo=255,hi=0;size_t count=0;
+   for(UINT y=80;y<280;++y)for(UINT x=x0;x<x1;++x){auto k=(size_t(y)*w+x)*4;for(int c=0;c<3;++c)sum[c]+=image[k+c];lo=std::min(lo,int(image[k]));hi=std::max(hi,int(image[k]));++count;}
+   for(auto& n:sum)n/=count;return std::make_pair(sum,hi-lo);
+  };
+  auto snow=region(42,200),tree=region(245,390),stone=region(445,600);
+  std::cout<<(sm4?"SM4 HDR":"SM5")<<" WARP: snow "<<snow.first[0]<<","<<snow.first[1]<<","<<snow.first[2]<<" foliage "<<tree.first[0]<<","<<tree.first[1]<<","<<tree.first[2]<<" masonry contrast "<<stone.second<<"\n";
+  if(snow.first[0]<145||snow.first[1]<145||snow.first[2]<145||std::abs(snow.first[0]-snow.first[2])>60||tree.first[1]<tree.first[0]+20||tree.first[1]<tree.first[2]+20||stone.second<8||std::abs(stone.first[0]-stone.first[1])>35)throw std::runtime_error("Material color/detail regression");
+  const std::string name=sm4?"sm4":"sm5";
+  save_warp_ppm(name+"-materials.ppm",image,w,h);
+  auto winter=warp_image(scene,cinematic_frame(0,.65f,float(w)/h,0),sm4,w,h);save_warp_ppm(name+"-winter.ppm",winter,w,h);
+ }
+}
 void validate_dx_shaders(){
  compile("VS","vs_3_0",true);compile("PS","ps_3_0",true);
- compile("VS","vs_4_0",false,true);compile("PS","ps_4_0",false,true);compile("GS","gs_4_0",false,true);compile("PostVS","vs_4_0",false,true);compile("PostPS","ps_4_0",false,true);compile("HudPS","ps_4_0",false,true);
- compile("VS","vs_5_0",false,false,true);compile("PS","ps_5_0",false,false,true);compile("PostVS","vs_5_0",false,false,true);compile("HudPS","ps_5_0",false,false,true);compile("VS","vs_5_0");compile("PS","ps_5_0");
+ validate_linkage(compile("VS","vs_4_0",false,true).Get(),compile("PS","ps_4_0",false,true).Get());compile("GS","gs_4_0",false,true);compile("PostVS","vs_4_0",false,true);compile("PostPS","ps_4_0",false,true);compile("HudPS","ps_4_0",false,true);
+ validate_linkage(compile("VS","vs_5_0",false,false,true).Get(),compile("PS","ps_5_0",false,false,true).Get());compile("PostVS","vs_5_0",false,false,true);compile("HudPS","ps_5_0",false,false,true);compile("VS","vs_5_0");compile("PS","ps_5_0");
 }
 std::unique_ptr<Renderer> make_dx(void* w,const Options& o,const World& world){
  if(o.api=="dx9")return std::make_unique<DX9>(w,o,world);if(o.api=="dx10")return std::make_unique<DX10>(w,o,world);if(o.api=="dx11")return std::make_unique<DX11>(w,o,world);if(o.api=="dx12")return std::make_unique<DX12>(w,o,world);throw std::runtime_error("Unknown Direct3D API");
